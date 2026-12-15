@@ -422,12 +422,7 @@ function halfDayMatch(birdRows, half) {
 }
 
 function birdValue(entry) {
-  let reliability = RELIABILITY.faint
-  if (entry.checklists >= SOLID_FROM_CHECKLISTS) {
-    reliability = RELIABILITY.solid
-  } else if (entry.checklists >= MEDIUM_FROM_CHECKLISTS) {
-    reliability = RELIABILITY.medium
-  }
+  const reliability = RELIABILITY[evidenceLevel(entry)]
   const daysOld = (Date.now() - entry.latest.time) / (24 * HOUR_MS)
   const freshness = Math.max(LEAST_FRESHNESS, 1 - FRESHNESS_LOST_A_DAY * daysOld)
   return KIND_WEIGHT[entry.kind] * reliability * freshness * entry.halfDay.factor
@@ -468,7 +463,7 @@ function spotsWithin(origin, longestKm, half) {
   for (const spot of spots.values()) {
     for (const entry of spot.birds.values()) {
       entry.spot = spot
-      entry.checklists = checklistsNear(spot, plan.rowsOfBird.get(entry.bird.code))
+      Object.assign(entry, evidenceNear(spot, plan.rowsOfBird.get(entry.bird.code)))
       entry.halfDay = halfDayMatch(entry.rows, half)
       entry.plainValue = birdValue(entry)
       entry.strength = entry.plainValue / KIND_WEIGHT[entry.kind]
@@ -979,7 +974,7 @@ function birdLine(entry) {
   }
   details.push(whenText(entry.latest))
   if (entry.checklists > 1) {
-    details.push(`${entry.checklists} checklists`)
+    details.push(evidenceText(entry))
   }
   if (entry.halfDay.note) {
     details.push(entry.halfDay.note)

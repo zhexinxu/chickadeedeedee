@@ -14,11 +14,18 @@ const ESCAPEE = "X"
 const BIRDFINDER_PLACE = "Reported on birdfinder.net"
 const NEARBY_KM = 2
 const KM_PER_DEGREE = 111.2
-// A marker is fainter the fewer checklists report its bird at or near the spot.
+// A marker is fainter the weaker the evidence that its bird can be found again. Three counts
+// give points: the checklists at or within NEARBY_KM (they also grow with how popular a place
+// is), the days those fall on (a bird that stays) and the birds on the latest checklist. A
+// row is [from this count, points], the highest count first.
 const FAINT_FILL = 0.3
 const MEDIUM_FILL = 0.62
-const MEDIUM_FROM_CHECKLISTS = 2
-const SOLID_FROM_CHECKLISTS = 4
+const CHECKLIST_POINTS = [[4, 2], [2, 1]]
+const DAY_POINTS = [[3, 2], [2, 1]]
+const BIRD_POINTS = [[6, 1]]
+const MEDIUM_FROM_POINTS = 1
+const SOLID_FROM_POINTS = 3
+const FILL_OF_LEVEL = { faint: FAINT_FILL, medium: MEDIUM_FILL, solid: 1 }
 const DARK_INK = "#1d2327"
 const NEW_ENGLAND = [[40.95, -73.75], [47.5, -66.9]]
 const STATES = [
@@ -156,11 +163,30 @@ function whenText(row) {
   return `${day}, ${CLOCK_FORMAT.format(new Date(row.time))}`
 }
 
-function fillStrength(checklists) {
-  if (checklists >= SOLID_FROM_CHECKLISTS) {
-    return 1
+function pointsFor(count, steps) {
+  for (const [from, points] of steps) {
+    if (count >= from) {
+      return points
+    }
   }
-  return checklists >= MEDIUM_FROM_CHECKLISTS ? MEDIUM_FILL : FAINT_FILL
+  return 0
+}
+
+// How strong the evidence for a bird at a place is: "faint", "medium" or "solid".
+function evidenceLevel(entry) {
+  const birds = Number(entry.latest.count) || 1
+  const points = pointsFor(entry.checklists, CHECKLIST_POINTS) +
+    pointsFor(entry.days, DAY_POINTS) + pointsFor(birds, BIRD_POINTS)
+  if (points >= SOLID_FROM_POINTS) {
+    return "solid"
+  }
+  return points >= MEDIUM_FROM_POINTS ? "medium" : "faint"
+}
+
+// "3 checklists on 2 days", for a bird with more than one checklist.
+function evidenceText(entry) {
+  const days = entry.days > 1 ? `${entry.days} days` : "1 day"
+  return `${entry.checklists} checklists on ${days}`
 }
 
 // One marker: the kind's shape and colour, a dark outline for a personal location (white for
@@ -615,17 +641,25 @@ function render() {
   }
 }
 
-// How many checklists report a bird at a place or within NEARBY_KM of it. eBird lists every
-// checklist for a flagged bird but only the latest one at each place for any other, so for
-// those the neighbouring places are what raises the count.
-function checklistsNear(placeRow, birdRows) {
+function dayKey(time) {
+  const date = new Date(time)
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`
+}
+
+// How many checklists report a bird at a place or within NEARBY_KM of it, and on how many
+// days. eBird lists every checklist for a flagged bird but only the latest one at each place
+// for any other, so for those the neighbouring places are what raises the counts, and the
+// days are the fewest the bird can have been reported on.
+function evidenceNear(placeRow, birdRows) {
   const checklists = new Set()
+  const days = new Set()
   for (const row of birdRows) {
     if (kilometresApart(placeRow, row) <= NEARBY_KM) {
       checklists.add(row.subId)
+      days.add(dayKey(row.time))
     }
   }
-  return checklists.size
+  return { checklists: checklists.size, days: days.size }
 }
 
 function drawMarkers(shown, rowsOfBird) {
@@ -638,7 +672,7 @@ function drawMarkers(shown, rowsOfBird) {
     const birds = places.get(key).birds
     if (!birds.has(item.bird.code)) {
       const start = { bird: item.bird, kind: item.kind, latest: item.row, checklists: 0 }
-      birds.set(item.bird.code, { ...start, flagged: false, confirmed: false })
+      birds.set(item.bird.code, { ...start, days: 0, flagged: false, confirmed: false })
     }
     const entry = birds.get(item.bird.code)
     entry.flagged = entry.flagged || item.row.flagged
@@ -653,17 +687,17 @@ function drawMarkers(shown, rowsOfBird) {
     const entries = Array.from(place.birds.values())
     entries.sort((first, second) => KINDS[first.kind].rank - KINDS[second.kind].rank)
     for (const entry of entries) {
-      entry.checklists = checklistsNear(place.row, rowsOfBird.get(entry.bird.code))
+      Object.assign(entry, evidenceNear(place.row, rowsOfBird.get(entry.bird.code)))
     }
     const kind = entries[0].kind
     const size = pinSize(entries)
-    const mostChecklists = Math.max(...entries.map((entry) => entry.checklists))
+    const fills = entries.map((entry) => FILL_OF_LEVEL[evidenceLevel(entry)])
     const pin = {
       kind,
       personal: place.row.personal,
       size,
       label: entries.length > 1 ? String(entries.length) : "",
-      strength: fillStrength(mostChecklists),
+      strength: Math.max(...fills),
     }
     const marker = new PinMarker([place.row.lat, place.row.lng], {
       renderer: pinRenderer,
@@ -724,7 +758,7 @@ function popupFor(placeRow, entries) {
     checklist.rel = "noopener"
     when.append(checklist)
     if (entry.checklists > 1) {
-      when.append(` · ${entry.checklists} checklists within ${NEARBY_KM} km`)
+      when.append(` · ${evidenceText(entry)} within ${NEARBY_KM} km`)
     }
     line.append(glyph, name, when)
     list.append(line)

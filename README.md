@@ -42,7 +42,14 @@ If you keep your life list as a file in this folder, name it `life_list` with an
 
 - Choose the last 1, 3 or 7 days and any of the six states.
 - A bigger marker means more birds of one species, or more species (numbered).
-- A fainter marker means fewer checklists at or within 2 km.
+- A fainter marker means less evidence, at or within 2 km, that the bird can be found again.
+  The evidence is counted in points: 2 or 3 checklists give 1 point and 4 or more give 2,
+  reports on 2 days give 1 point and on 3 or more give 2, and 6 or more birds on the latest
+  checklist give 1. No point is faint, 1 or 2 medium, 3 or more solid. Checklists alone
+  cannot make a marker solid, because their number also grows with how popular a place is.
+  eBird gives every checklist for a flagged bird but only the latest one at each place for
+  any other, so for those the days are undercounted. The route panel ranks stops by the
+  same three steps.
 - Rarities not yet confirmed by a reviewer, and personal locations, can be hidden.
 - A marker's box can read the rain, wind and tide there.
 
