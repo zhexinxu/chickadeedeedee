@@ -473,9 +473,10 @@ function birdOf(row, kind) {
   return { code, name: taxon ? taxon.name : row.name }
 }
 
-// The rows that pass every switch except the single-species focus, each with its kind and bird.
-function shownRows() {
-  const cutoff = Date.now() - settings.days * 24 * HOUR_MS
+// The rows of the last days that pass every switch except the single-species focus, each
+// with its kind and bird.
+function shownRows(days) {
+  const cutoff = Date.now() - days * 24 * HOUR_MS
   const shown = []
   for (const row of rows.values()) {
     const kind = kindOf(row)
@@ -624,11 +625,12 @@ function setProgress(done, total) {
 // ---------------------------------------------------------------- drawing
 
 function render() {
-  const shown = shownRows()
+  const shown = shownRows(settings.days)
   drawList(shown)
   const focused = focusCode ? shown.filter((item) => item.bird.code === focusCode) : shown
+  // The evidence for a bird counts every day that was read, whichever days are shown.
   const rowsOfBird = new Map()
-  for (const item of shown) {
+  for (const item of shownRows(FETCH_DAYS)) {
     if (!rowsOfBird.has(item.bird.code)) {
       rowsOfBird.set(item.bird.code, [])
     }
@@ -647,9 +649,10 @@ function dayKey(time) {
 }
 
 // How many checklists report a bird at a place or within NEARBY_KM of it, and on how many
-// days. eBird lists every checklist for a flagged bird but only the latest one at each place
-// for any other, so for those the neighbouring places are what raises the counts, and the
-// days are the fewest the bird can have been reported on.
+// days. eBird lists every checklist for a flagged bird (birdfinder.net does too, for a week)
+// but only the latest one at each place for any other. For those the counts rise with the
+// neighbouring places and with the earlier checklists that server.py has seen and remembers,
+// so the days are the fewest the bird can have been reported on.
 function evidenceNear(placeRow, birdRows) {
   const checklists = new Set()
   const days = new Set()

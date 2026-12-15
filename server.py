@@ -46,6 +46,11 @@ public reports without observers' names, and so shows which species were asked f
 three requests to eBird are under way at once, about three starting a second, and slower
 when eBird says it is asked too much (a refused request is asked again for up to two
 minutes). Driving times stay in cache/ for 90 days and eBird's taxonomy for 30 days.
+eBird lists only the latest checklist at each place for a species it has not flagged. The
+checklists seen here are remembered in cache/earlier_checklists.json for eight days, and one
+that a later checklist has replaced at its place is returned with the species' list, so that
+the page can count on how many days a bird was reported there. That file, too, holds public
+reports without observers' names.
 Credit: eBird.org (the API's terms ask for it wherever the data show), birdfinder.net, and for
 driving times Valhalla and OpenStreetMap contributors.
 """
@@ -102,6 +107,11 @@ OBSERVATIONS_KEPT_SECONDS = 15 * 60
 LISTS_KEPT_SECONDS = 30 * 60
 REPORTS_FILE = CACHE / "ebird_reports.json"
 REPORTS_SAVED_EVERY_SECONDS = 5
+# eBird lists only the latest checklist at each place for a species it has not flagged. The
+# checklists seen here are remembered for EARLIER_KEPT_DAYS, so that one replaced by a later
+# checklist at the same place still counts as a day on which the bird was reported there.
+EARLIER_FILE = CACHE / "earlier_checklists.json"
+EARLIER_KEPT_DAYS = 8
 TAXONOMY_KEPT_SECONDS = 30 * 24 * 3600
 MAX_DAYS_BACK = 30
 REGIONS = ("US-CT", "US-MA", "US-ME", "US-NH", "US-RI", "US-VT")
@@ -190,6 +200,11 @@ ebird_slowed_at = 0.0
 reports_lock = threading.Lock()
 kept_reports = {}
 reports_unsaved = False
+# earlier_checklists holds the reports seen in the species' lists, by "region/species code"
+# and then by "checklist|place".
+earlier_lock = threading.Lock()
+earlier_checklists = {}
+earlier_unsaved = False
 answers_lock = threading.Lock()
 taxonomy_lock = threading.Lock()
 birdfinder_lock = threading.Lock()
@@ -353,13 +368,100 @@ def save_reports():
 
 
 def keep_saving_reports():
-    """Save eBird's answers every few seconds for as long as the program runs."""
+    """Save eBird's answers and the remembered checklists every few seconds for as long as
+    the program runs.
+    """
     while True:
         time.sleep(REPORTS_SAVED_EVERY_SECONDS)
         try:
             save_reports()
+            save_earlier_checklists()
         except OSError as problem:
             print(f"eBird's answers were not saved ({type(problem).__name__})", flush=True)
+
+
+def oldest_day_within(days):
+    """Return the earliest day within the last days, written as eBird does (2026-12-15)."""
+    earliest = datetime.datetime.now() - datetime.timedelta(days=days)
+    return earliest.strftime("%Y-%m-%d")
+
+
+def young_checklists(checklists, oldest_day):
+    """Return the remembered checklists of one species and state from oldest_day on."""
+    return {key: report for key, report in checklists.items()
+            if report.get("obsDt", "")[:10] >= oldest_day}
+
+
+def with_earlier_checklists(region, code, days, reports):
+    """Return a species' reports in a state together with the remembered checklists that
+    eBird's list no longer shows because a later one came at the same place. The reports given
+    are remembered in turn. A remembered checklist at a place that the list has dropped
+    altogether is left out: its report may have been withdrawn.
+    """
+    global earlier_unsaved
+    oldest_day = oldest_day_within(days)
+    with earlier_lock:
+        remembered = earlier_checklists.setdefault(f"{region}/{code}", {})
+        listed = set()
+        places = set()
+        for report in reports:
+            key = f"{report.get('subId')}|{report.get('locId')}"
+            listed.add(key)
+            places.add(report.get("locId"))
+            if remembered.get(key) != report:
+                remembered[key] = report
+                earlier_unsaved = True
+        earlier = [report for key, report in young_checklists(remembered, oldest_day).items()
+                   if key not in listed and report.get("locId") in places]
+    return reports + earlier
+
+
+def earlier_on_disk():
+    """Return the checklists in cache/earlier_checklists.json that are young enough to keep."""
+    oldest_day = oldest_day_within(EARLIER_KEPT_DAYS)
+    try:
+        saved = json.loads(EARLIER_FILE.read_text(encoding="utf-8"))
+        young = {name: young_checklists(checklists, oldest_day)
+                 for name, checklists in saved.items()}
+        return {name: checklists for name, checklists in young.items() if checklists}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def read_earlier_checklists():
+    """Take up the checklists remembered by an earlier run."""
+    saved = earlier_on_disk()
+    with earlier_lock:
+        earlier_checklists.update(saved)
+
+
+def save_earlier_checklists():
+    """If a new checklist was seen since the last time, write the remembered checklists to
+    cache/earlier_checklists.json, together with those that another copy of this program may
+    have written there. Checklists older than EARLIER_KEPT_DAYS are dropped. The file replaces
+    the old one in one step.
+    """
+    global earlier_unsaved
+    with earlier_lock:
+        if not earlier_unsaved:
+            return
+        for name, checklists in earlier_on_disk().items():
+            remembered = earlier_checklists.setdefault(name, {})
+            for key, report in checklists.items():
+                remembered.setdefault(key, report)
+        oldest_day = oldest_day_within(EARLIER_KEPT_DAYS)
+        for name in list(earlier_checklists):
+            young = young_checklists(earlier_checklists[name], oldest_day)
+            if young:
+                earlier_checklists[name] = young
+            else:
+                del earlier_checklists[name]
+        earlier_unsaved = False
+        CACHE.mkdir(exist_ok=True)
+        new_file = EARLIER_FILE.with_suffix(f".{os.getpid()}.new")
+        new_text = json.dumps(earlier_checklists, separators=(",", ":"), ensure_ascii=False)
+        new_file.write_text(new_text, encoding="utf-8")
+        os.replace(new_file, EARLIER_FILE)
 
 
 def slim_report(report):
@@ -461,6 +563,7 @@ def answer_for(route, query):
             raise BadRequest("the species code is not an eBird code such as snogoo")
         reports = ask_ebird(LISTS_KEPT_SECONDS, f"data/obs/{region}/recent/{code}",
                             back=days, includeProvisional="true")
+        reports = with_earlier_checklists(region, code, days, reports)
     return reports
 
 
@@ -1022,12 +1125,14 @@ def main():
         return
     read_drives()
     read_reports()
+    read_earlier_checklists()
     threading.Thread(target=keep_saving_reports, daemon=True).start()
     print(f"Needs map: open http://localhost:{port} (Ctrl-C stops it)", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         save_reports()
+        save_earlier_checklists()
         print("stopped")
 
 

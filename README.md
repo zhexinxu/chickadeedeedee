@@ -43,13 +43,16 @@ If you keep your life list as a file in this folder, name it `life_list` with an
 - Choose the last 1, 3 or 7 days and any of the six states.
 - A bigger marker means more birds of one species, or more species (numbered).
 - A fainter marker means less evidence, at or within 2 km, that the bird can be found again.
-  The evidence is counted in points: 2 or 3 checklists give 1 point and 4 or more give 2,
+  The evidence is counted in points over the last 7 days, whichever days are shown: 2 or
+  3 checklists give 1 point and 4 or more give 2,
   reports on 2 days give 1 point and on 3 or more give 2, and 6 or more birds on the latest
   checklist give 1. No point is faint, 1 or 2 medium, 3 or more solid. Checklists alone
   cannot make a marker solid, because their number also grows with how popular a place is.
-  eBird gives every checklist for a flagged bird but only the latest one at each place for
-  any other, so for those the days are undercounted. The route panel ranks stops by the
-  same three steps.
+  The route panel ranks stops by the same three steps.
+- eBird gives every checklist for a flagged bird (birdfinder.net does too, for a week) but
+  only the latest one at each place for any other. The program remembers the checklists it
+  has seen for eight days, so for those birds the days are complete only as far back as it
+  has been run.
 - Rarities not yet confirmed by a reviewer, and personal locations, can be hidden.
 - A marker's box can read the rain, wind and tide there.
 
@@ -88,7 +91,8 @@ Git ignores all of these:
 - `life_list*`: a life list kept as a file.
 - `cache/`: kept answers, so that starting again does not ask for everything again. It holds
   eBird's taxonomy, public reports without observers' names (which show the species asked
-  for), driving times with the rounded starts they were asked for, the weather service's grid
+  for) and the last eight days' checklists among them, driving times with the rounded starts
+  they were asked for, the weather service's grid
   for each position, and the list of tide stations.
 
 ## Limits
