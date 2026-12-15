@@ -1,0 +1,120 @@
+# chickadeedeedee
+
+A map of the birds you still need in New England. It runs on your own computer and shows recent
+eBird reports of:
+
+- **Lifers**: species not on your life list.
+- **Added species**: species you choose to follow even though you have seen them.
+- **Rare non-lifers**: flagged rarities that are already on your list.
+
+A route panel recommends up to three routes of public hotspots for a start, a driving limit and
+a time in the field, and shows rain, wind and tide at each stop.
+
+## Run it
+
+It needs Python 3 (tested with 3.10) and nothing beyond the standard library.
+
+1. Get your own eBird API key at <https://ebird.org/api/keygen>.
+2. Put the key on the first line of a file named `eBird_API.md` in this folder. Git ignores
+   that file.
+3. Start the program from this folder:
+
+   ```bash
+   python3 -I -B server.py
+   ```
+
+4. Open <http://localhost:8766> in a browser. Stop the program with Ctrl-C.
+
+`python3 -I -B server.py --port 8767` uses another port. The browser keeps a separate life
+list and separate settings for each port.
+
+## Your lists
+
+Open "Your lists" in the page and type or paste your life list, one species a line, or load a
+file: a plain list, or the life list CSV that eBird lets you download. The page matches the
+names to eBird's and keeps the list in that browser's own storage. The list is never sent
+anywhere, not even to `server.py`.
+
+If you keep your life list as a file in this folder, name it `life_list` with any ending
+(`life_list.md`, `life_list.csv`): git ignores those names.
+
+## The map
+
+- Choose the last 1, 3 or 7 days and any of the six states.
+- A bigger marker means more birds of one species, or more species (numbered).
+- A fainter marker means fewer checklists at or within 2 km.
+- Rarities not yet confirmed by a reviewer, and personal locations, can be hidden.
+- A marker's box can read the rain, wind and tide there.
+
+## The route panel
+
+- **Start**: a town from the list, a latitude and longitude, or a point picked on the map. No
+  address service is asked.
+- **Drive up to**: one way, from the start to any stop. Each further stop of a route is
+  within 30 minutes of the one before.
+- **Favor birds not reported within 45 minutes of the start**: with a long driving limit, a
+  bird you cannot get near the start counts three times at stops farther away.
+- **Rain, wind and tide for**: today or one of the next six days, for the morning or the
+  afternoon.
+- A recommended stop is always a public hotspot, never a personal location.
+
+## What is sent where
+
+| Service | What it gets |
+|---|---|
+| eBird API (`api.ebird.org`) | Your key in a request header, and requests for public reports by state and species code. |
+| birdfinder.net | A request for each state's rarities page. |
+| Routing (Valhalla, run by FOSSGIS at `valhalla1.openstreetmap.de`) | The start, rounded to about a kilometre, and the stops' positions, in the request's body. Only while the page's switch for it is on. |
+| National Weather Service (`api.weather.gov`) | Each stop's position, rounded to about a kilometre. Never the start. |
+| NOAA tide predictions (`api.tidesandcurrents.noaa.gov`) | The number of the nearest tide station and the day. |
+| OpenStreetMap tiles and cdnjs | Your browser loads the map tiles and the Leaflet library from them. |
+
+The program listens on this computer only (127.0.0.1). It removes every observer's name from
+eBird's answers and replaces the names of personal locations before anything reaches the page.
+
+## What stays on this computer
+
+Git ignores all of these:
+
+- `eBird_API.md`: your key. The eBird API terms tie a key to its holder's account and forbid
+  sharing it, so everyone who runs this needs their own.
+- `life_list*`: a life list kept as a file.
+- `cache/`: kept answers, so that starting again does not ask for everything again. It holds
+  eBird's taxonomy, public reports without observers' names (which show the species asked
+  for), driving times with the rounded starts they were asked for, the weather service's grid
+  for each position, and the list of tide stations.
+
+## Limits
+
+- New England only: the six states, a fixed list of towns, and United States forecasts and
+  tides.
+- eBird limits how often a key may ask. A full load asks for one list per needed species per
+  state, so the program paces itself, slows down when eBird refuses, and keeps answers for 15
+  to 30 minutes. Reloading many times within an hour can still leave some species unread for a
+  while.
+- eBird's per-species lists run hours behind the checklists themselves.
+- eBird withholds its sensitive species (some owls among them), so they never appear.
+- Driving times assume free-flowing traffic. The routing service is run by volunteers, asks
+  for at most one request a second and promises no availability. Without it the page
+  estimates times from straight-line distance and says "about".
+- The forecast has rain chance, wind and temperature by the hour, and no gusts.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `server.py` | The program: serves the page and asks the services above. |
+| `ebird_api.py` | Reads the key file and calls the eBird API. |
+| `public_pages.py` | Reads the public pages that need no key. |
+| `static/` | The page: `index.html`, `app.js` (map and lists), `conditions.js` (rain, wind and tide), `planner.js` (routes), `app.css`. |
+
+## Credits
+
+Bird data: [eBird.org](https://ebird.org), with [birdfinder.net](https://birdfinder.net) as a
+second source of rarities. Forecasts: the National Weather Service. Tides: NOAA's Center for
+Operational Oceanographic Products and Services. Driving times:
+[Valhalla](https://github.com/valhalla/valhalla) on the FOSSGIS server. Map:
+[Leaflet](https://leafletjs.com) and © [OpenStreetMap](https://www.openstreetmap.org/copyright)
+contributors.
+
+Use of eBird data here is personal and non-commercial, under the eBird API Terms of Use.

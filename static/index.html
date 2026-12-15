@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Needs Map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<aside id="panel">
+  <header>
+    <h1>Needs Map</h1>
+    <p class="lede">Recent New England reports of birds you still need, species you add,
+      and flagged rarities.</p>
+  </header>
+
+  <section class="controls">
+    <div class="control">
+      <span class="label">Reported in the last</span>
+      <div class="segments" id="days" role="radiogroup" aria-label="Days back">
+        <button type="button" data-days="1" role="radio">1 day</button>
+        <button type="button" data-days="3" role="radio">3 days</button>
+        <button type="button" data-days="7" role="radio">7 days</button>
+      </div>
+    </div>
+    <div class="control">
+      <span class="label">States</span>
+      <div class="chips" id="states"></div>
+    </div>
+    <div class="control">
+      <span class="label">Show</span>
+      <label class="check"><input type="checkbox" id="showLifer">
+        <span class="glyph" data-kind="lifer"></span>Lifers
+        <span class="hint">not on your life list</span></label>
+      <label class="check"><input type="checkbox" id="showAdded">
+        <span class="glyph" data-kind="added"></span>Added species
+        <span class="hint">typed in below</span></label>
+      <label class="check"><input type="checkbox" id="showRarity">
+        <span class="glyph" data-kind="rarity"></span>Rare non-lifers
+        <span class="hint">flagged, already on your list</span></label>
+      <label class="check"><input type="checkbox" id="hideUnconfirmed">
+        Hide rarities not yet confirmed by a reviewer</label>
+      <label class="check"><input type="checkbox" id="hidePersonal">
+        Hide personal locations <span class="hint">dark outline</span></label>
+    </div>
+  </section>
+
+  <section class="legend" aria-label="How to read the markers">
+    <div class="legend-row">
+      <span class="glyph" data-kind="lifer" data-size="14"></span>
+      <span class="glyph" data-kind="lifer" data-size="20"></span>
+      <span class="glyph" data-kind="lifer" data-size="24" data-label="3"></span>
+      <span>Bigger: more birds of one species, or more species (numbered).</span>
+    </div>
+    <div class="legend-row">
+      <span class="glyph" data-kind="lifer" data-strength="0.3"></span>
+      <span class="glyph" data-kind="lifer" data-strength="0.62"></span>
+      <span class="glyph" data-kind="lifer"></span>
+      <span>Fainter: fewer checklists at or within 2 km (1, 2 to 3, 4 or more).</span>
+    </div>
+  </section>
+
+  <details id="lists">
+    <summary>Your lists <span id="listSummary" class="hint"></span></summary>
+    <p class="note">Both lists stay in this browser. They are matched to eBird's names here and
+      are never sent anywhere, not even to the program that serves this page.</p>
+    <label class="label" for="lifeText">Life list</label>
+    <textarea id="lifeText" rows="7" spellcheck="false"
+      placeholder="One species a line, English or scientific names. Or load a file: a plain list, or the life list CSV that eBird lets you download."></textarea>
+    <div class="row">
+      <label class="button quiet" for="lifeFile">Load a file</label>
+      <input type="file" id="lifeFile" accept=".txt,.md,.csv,text/plain,text/csv" hidden>
+      <span id="lifeCount" class="hint"></span>
+    </div>
+    <label class="label" for="addedText">Added species</label>
+    <textarea id="addedText" rows="3" spellcheck="false"
+      placeholder="Species to follow even though they are on your life list, one a line."></textarea>
+    <div id="unmatched" class="warning" hidden></div>
+    <div class="row">
+      <button type="button" class="button" id="apply">Save lists and reload</button>
+    </div>
+  </details>
+
+  <div id="status" role="status" aria-live="polite"></div>
+  <div class="bar" id="bar" hidden><span id="barFill"></span></div>
+
+  <section class="species">
+    <div class="row">
+      <input type="search" id="search" placeholder="Find a species" aria-label="Find a species">
+      <button type="button" class="button quiet" id="clearFocus" hidden>Show all</button>
+    </div>
+    <div id="speciesList"></div>
+  </section>
+
+  <footer>
+    Bird data: <a href="https://ebird.org" target="_blank" rel="noopener">eBird.org</a>, with
+    <a href="https://birdfinder.net" target="_blank" rel="noopener">birdfinder.net</a> as a second
+    source of rarities. eBird withholds its sensitive species (some owls among them), so they
+    never appear here.
+  </footer>
+</aside>
+<div id="stage">
+  <main id="map" aria-label="Map of reports"></main>
+  <aside id="planner" aria-label="Route planner">
+    <details id="plannerBox" open>
+      <summary>Plan a route</summary>
+      <div class="control">
+        <label class="label" for="startText">Start</label>
+        <div class="row">
+          <input type="text" id="startText" list="towns" autocomplete="off" spellcheck="false"
+            placeholder="Town, or latitude, longitude">
+          <button type="button" class="button quiet" id="pickStart">Pick on map</button>
+        </div>
+        <datalist id="towns"></datalist>
+      </div>
+      <div class="pair">
+        <div class="control">
+          <label class="label" for="driveMinutes">Drive up to</label>
+          <select id="driveMinutes">
+            <option value="30">30 min</option>
+            <option value="45">45 min</option>
+            <option value="60">1 hour</option>
+            <option value="90">1.5 hours</option>
+            <option value="120">2 hours</option>
+            <option value="180">3 hours</option>
+          </select>
+        </div>
+        <div class="control">
+          <label class="label" for="fieldHours">Time in the field</label>
+          <select id="fieldHours">
+            <option value="1">1 hour</option>
+            <option value="2">2 hours</option>
+            <option value="3">3 hours</option>
+            <option value="4">4 hours</option>
+            <option value="6">6 hours</option>
+            <option value="8">8 hours</option>
+          </select>
+        </div>
+      </div>
+      <div class="control">
+        <span class="label">Time of day</span>
+        <div class="segments" id="halfDay" role="radiogroup" aria-label="Time of day">
+          <button type="button" data-half="morning" role="radio">Morning</button>
+          <button type="button" data-half="afternoon" role="radio">Afternoon</button>
+        </div>
+      </div>
+      <div class="control">
+        <label class="label" for="planDay">Rain, wind and tide for</label>
+        <select id="planDay"></select>
+      </div>
+      <label class="check"><input type="checkbox" id="preferFar">
+        Favor birds not reported within 45 minutes of the start</label>
+      <label class="check"><input type="checkbox" id="useRouter">
+        Driving times from a routing service</label>
+      <div class="row">
+        <button type="button" class="button" id="planRoute">Recommend routes</button>
+        <button type="button" class="button quiet" id="clearRoute" hidden>Clear</button>
+      </div>
+      <div id="routeStatus" class="hint" role="status" aria-live="polite"></div>
+      <div id="routeList"></div>
+      <p class="note" id="driveNote"></p>
+      <p class="note">The drive is one way, from the start to any stop. Personal locations are
+        never recommended. With the first switch on, a bird with no report within 45 minutes of
+        the start counts three times at stops farther away, and less the better it is reported
+        nearer.</p>
+      <p class="note">Rain and wind are the National Weather Service's hourly forecast, which
+        has no gusts. Tides are NOAA's predictions for the nearest station within 12 km. The
+        weather service gets each stop's position, rounded to about a kilometre, and never the
+        start.</p>
+    </details>
+  </aside>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="/app.js"></script>
+<script src="/conditions.js"></script>
+<script src="/planner.js"></script>
+</body>
+</html>

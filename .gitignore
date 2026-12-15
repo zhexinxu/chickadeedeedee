@@ -1,0 +1,21 @@
+# The eBird API key stays on this computer. (Git matches these names in any letter case on
+# macOS, so a pattern such as eBird_API* would also hide ebird_api.py.)
+eBird_API.md
+eBird_API.txt
+*.key
+.env
+
+# Personal data: a life list kept as a file stays on this computer.
+life_list*
+*life*list*.csv
+MyEBirdData*
+
+# Kept answers: eBird's taxonomy and public reports, driving times with the rounded starts
+# they were asked for, forecast grids and tide stations. server.py rebuilds them as needed.
+cache/
+
+# Leftovers of Python, macOS and editors.
+__pycache__/
+*.pyc
+.DS_Store
+.claude/
