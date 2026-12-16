@@ -17,27 +17,9 @@
 // service has answered nearby, and says "about". With the switch off nothing is sent: kept
 // times are still used, and the rest are such estimates (water and mountains in the way are
 // then not seen). No address service is ever asked. Personal locations and reports without a
-// hotspot are left out: a recommended stop is always a public hotspot.
+// hotspot are left out: a recommended stop is always a public hotspot. The towns a start can be
+// named by are in towns.js.
 
-const TOWNS = [
-  ["Boston, MA", 42.36, -71.06], ["Cambridge, MA", 42.37, -71.11],
-  ["Worcester, MA", 42.26, -71.8], ["Springfield, MA", 42.1, -72.59],
-  ["Lowell, MA", 42.63, -71.32], ["Newburyport, MA", 42.81, -70.88],
-  ["Gloucester, MA", 42.62, -70.66], ["Plymouth, MA", 41.96, -70.67],
-  ["Hyannis, MA", 41.65, -70.28], ["New Bedford, MA", 41.64, -70.93],
-  ["Amherst, MA", 42.37, -72.52], ["Pittsfield, MA", 42.45, -73.25],
-  ["Providence, RI", 41.82, -71.41], ["Newport, RI", 41.49, -71.31],
-  ["Westerly, RI", 41.38, -71.83], ["Hartford, CT", 41.76, -72.68],
-  ["New Haven, CT", 41.31, -72.92], ["New London, CT", 41.36, -72.1],
-  ["Bridgeport, CT", 41.18, -73.19], ["Stamford, CT", 41.05, -73.54],
-  ["Portland, ME", 43.66, -70.26], ["Augusta, ME", 44.31, -69.78],
-  ["Bangor, ME", 44.8, -68.77], ["Bar Harbor, ME", 44.39, -68.2],
-  ["Portsmouth, NH", 43.07, -70.76], ["Manchester, NH", 42.99, -71.46],
-  ["Nashua, NH", 42.77, -71.47], ["Concord, NH", 43.21, -71.54],
-  ["Keene, NH", 42.93, -72.28], ["Burlington, VT", 44.48, -73.21],
-  ["Montpelier, VT", 44.26, -72.58], ["Rutland, VT", 43.61, -72.97],
-  ["Brattleboro, VT", 42.85, -72.56],
-]
 const PLAN_DEFAULTS = {
   startText: "",
   start: null,
@@ -80,7 +62,6 @@ const ROUTE_OPTIONS = 3
 const ANCHORS_TRIED = 12
 const BIRDS_LISTED = 8
 const ROUTE_BLUE = "#1d6fe0"
-const START_PATTERN = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/
 // The routing service. One matrix request holds at most 100 pairs of places, none over 150 km
 // apart, and it gives no answer beyond about an hour's drive (BLANK_MEANS_OVER minutes is
 // taken as the least such a drive can be).
@@ -389,21 +370,7 @@ async function askLegs(route) {
 }
 
 function parseStart(text) {
-  const wanted = text.trim().toLowerCase()
-  if (!wanted) {
-    return null
-  }
-  for (const [label, lat, lng] of TOWNS) {
-    const town = label.toLowerCase()
-    if (town === wanted || town.split(",")[0] === wanted) {
-      return { lat, lng, label }
-    }
-  }
-  const match = START_PATTERN.exec(text)
-  if (match && Math.abs(Number(match[1])) <= 90 && Math.abs(Number(match[2])) <= 180) {
-    return { lat: Number(match[1]), lng: Number(match[2]), label: "the start" }
-  }
-  return null
+  return placeFromText(text, "the start")
 }
 
 // Whether a bird's reports at a spot fall in the chosen half of the day.
@@ -1034,11 +1001,7 @@ function wirePlanner() {
   }
   routeLayer = L.layerGroup().addTo(map)
   map.on("zoomend", drawRoute)
-  for (const [label] of TOWNS) {
-    const option = element("option")
-    option.value = label
-    byId("towns").append(option)
-  }
+  // The list of towns under the start's field is filled by app.js, which shares it.
   byId("startText").value = settings.startText
   byId("startText").addEventListener("change", readStartText)
   byId("pickStart").addEventListener("click", () => {

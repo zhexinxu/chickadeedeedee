@@ -1,8 +1,9 @@
 "use strict"
 
 // Needs map, the page's side. The life list and the added species live here, in this browser's
-// storage, and are matched to eBird's names here. The program that serves the page is asked
-// only for public reports by state and species code. Leaflet (the global L) draws the map.
+// storage, and are matched to eBird's names here. So does the home base: it only decides which
+// states are read, and is never sent. The program that serves the page is asked only for public
+// reports by state and species code. Leaflet (the global L) draws the map.
 
 const STORE_KEY = "needsMap.v1"
 const FETCH_DAYS = 7
@@ -26,16 +27,30 @@ const BIRD_POINTS = [[6, 1]]
 const MEDIUM_FROM_POINTS = 1
 const SOLID_FROM_POINTS = 3
 const FILL_OF_LEVEL = { faint: FAINT_FILL, medium: MEDIUM_FILL, solid: 1 }
+const LEVEL_RANK = { faint: 0, medium: 1, solid: 2 }
 const DARK_INK = "#1d2327"
-const NEW_ENGLAND = [[40.95, -73.75], [47.5, -66.9]]
+// Each state with its corners, [[south, west], [north, east]]: the map is fitted to the states
+// chosen, and the states that come near the home base are read for it.
 const STATES = [
-  { code: "US-CT", short: "CT" },
-  { code: "US-MA", short: "MA" },
-  { code: "US-ME", short: "ME" },
-  { code: "US-NH", short: "NH" },
-  { code: "US-RI", short: "RI" },
-  { code: "US-VT", short: "VT" },
+  { code: "US-CT", short: "CT", corners: [[40.95, -73.73], [42.05, -71.79]] },
+  { code: "US-MA", short: "MA", corners: [[41.19, -73.51], [42.89, -69.86]] },
+  { code: "US-ME", short: "ME", corners: [[42.97, -71.08], [47.46, -66.89]] },
+  { code: "US-NH", short: "NH", corners: [[42.7, -72.56], [45.31, -70.6]] },
+  { code: "US-RI", short: "RI", corners: [[41.15, -71.91], [42.02, -71.12]] },
+  { code: "US-VT", short: "VT", corners: [[42.73, -73.44], [45.02, -71.46]] },
+  { code: "US-CO", short: "CO", corners: [[36.99, -109.06], [41.0, -102.04]] },
 ]
+const NEW_ENGLAND = ["US-CT", "US-MA", "US-ME", "US-NH", "US-RI", "US-VT"]
+// With the switch for it on, a bird is left out wherever it is shown when it is reliably found
+// near the home base, within the miles chosen, over the last FETCH_DAYS days: at
+// HOME_SOLID_SPOTS solid markers or HOME_MEDIUM_SPOTS medium ones, or, for a widespread bird
+// seen once here and once there (a Winter Wren in winter), at HOME_ANY_SPOTS of any shading.
+const HOME_TOWN = "Boston, MA"
+const HOME_SOLID_SPOTS = 1
+const HOME_MEDIUM_SPOTS = 5
+const HOME_ANY_SPOTS = 15
+const KM_PER_MILE = 1.609344
+const HOME_INK = "#5b656c"
 const KINDS = {
   lifer: { title: "Lifers", color: "#d55e00", rank: 0, setting: "showLifer" },
   added: { title: "Added species", color: "#009e73", rank: 1, setting: "showAdded" },
@@ -48,7 +63,7 @@ const SHAPES = {
 }
 const DEFAULTS = {
   days: 7,
-  states: STATES.map((state) => state.code),
+  states: NEW_ENGLAND,
   showLifer: true,
   showAdded: true,
   showRarity: true,
@@ -56,6 +71,8 @@ const DEFAULTS = {
   hidePersonal: false,
   lifeText: "",
   addedText: "",
+  homeText: HOME_TOWN,
+  homeMiles: 0,
 }
 const DAY_FORMAT = new Intl.DateTimeFormat("en-US", {
   weekday: "short", day: "numeric", month: "short",
@@ -79,6 +96,15 @@ let userMovedMap = false
 let map = null
 let markerLayer = null
 let pinRenderer = null
+let homeLayer = null
+// The home base read from its field ({lat, lng, label}, or null), what the last load read for
+// it (from where, the most miles a bird's lists were left unread for, which states), and the
+// birds found reliable near it, kept until the rows or a switch change.
+let home = null
+let homeRead = { place: "", miles: 0, states: new Set() }
+let rowsVersion = 0
+let listsVersion = 0
+let nearHomeKept = { key: "", birds: new Map() }
 // Called after each redraw with the rows on show and each bird's rows (the route panel listens).
 const renderListeners = []
 // Called with a popup's box and its place, to add to the popup (conditions.js adds its check).
@@ -393,6 +419,7 @@ function applyLists() {
   const addedMatch = matchEntries(entriesFromText(settings.addedText))
   life = lifeMatch.codes
   added = addedMatch.codes
+  listsVersion += 1
   byId("lifeCount").textContent = life.size ? `${life.size} species matched` : ""
   const summary = life.size ? `${life.size} on the life list` : "no life list yet"
   byId("listSummary").textContent = added.size ? `${summary}, ${added.size} added` : summary
@@ -409,6 +436,7 @@ function applyLists() {
 // ---------------------------------------------------------------- reports
 
 function addReports(reports, region, source) {
+  rowsVersion += 1
   for (const report of reports) {
     const species = speciesCodeOf(report.speciesCode)
     const flaggedKey = `${report.subId}|${species || report.speciesCode}`
@@ -473,26 +501,46 @@ function birdOf(row, kind) {
   return { code, name: taxon ? taxon.name : row.name }
 }
 
+// A row with its kind and bird, as the map would show it, or null when a switch hides it: its
+// kind is not shown, it is older than the cutoff or outside the states chosen, or it is a
+// personal location or an unconfirmed rarity while those are hidden.
+function itemOf(row, cutoff) {
+  const kind = kindOf(row)
+  if (!kind || !settings[KINDS[kind].setting]) {
+    return null
+  }
+  if (row.time < cutoff || !settings.states.includes(row.region)) {
+    return null
+  }
+  if (settings.hidePersonal && row.personal) {
+    return null
+  }
+  if (settings.hideUnconfirmed && row.flagged && !row.confirmed) {
+    return null
+  }
+  return { row, kind, bird: birdOf(row, kind) }
+}
+
 // The rows of the last days that pass every switch except the single-species focus, each
-// with its kind and bird.
-function shownRows(days) {
+// with its kind and bird. A bird reliably found near the home base is left out, and noted in
+// leftOut (when one is given) with its spots near home.
+function shownRows(days, leftOut) {
   const cutoff = Date.now() - days * 24 * HOUR_MS
+  const nearHome = birdsNearHome()
   const shown = []
   for (const row of rows.values()) {
-    const kind = kindOf(row)
-    if (!kind || !settings[KINDS[kind].setting]) {
+    const item = itemOf(row, cutoff)
+    if (!item) {
       continue
     }
-    if (row.time < cutoff || !settings.states.includes(row.region)) {
+    const spots = nearHome.get(item.bird.code)
+    if (spots) {
+      if (leftOut) {
+        leftOut.set(item.bird.code, { bird: item.bird, kind: item.kind, ...spots })
+      }
       continue
     }
-    if (settings.hidePersonal && row.personal) {
-      continue
-    }
-    if (settings.hideUnconfirmed && row.flagged && !row.confirmed) {
-      continue
-    }
-    shown.push({ row, kind, bird: birdOf(row, kind) })
+    shown.push(item)
   }
   return shown
 }
@@ -501,15 +549,232 @@ function placeKey(row) {
   return row.locId || `${row.lat.toFixed(4)},${row.lng.toFixed(4)}`
 }
 
+// ---------------------------------------------------------------- the home base
+
+// The states the map covers whose corners come within the miles chosen of the home base. None
+// while the switch is off.
+function homeStates() {
+  if (!settings.homeMiles || !home) {
+    return []
+  }
+  const reachKm = settings.homeMiles * KM_PER_MILE
+  return STATES.filter((state) => kilometresToCorners(home, state.corners) <= reachKm)
+}
+
+// How far a place is from the nearest point within a state's corners (0 inside them).
+function kilometresToCorners(place, corners) {
+  const [[south, west], [north, east]] = corners
+  const nearest = {
+    lat: Math.min(Math.max(place.lat, south), north),
+    lng: Math.min(Math.max(place.lng, west), east),
+  }
+  return kilometresApart(place, nearest)
+}
+
+// The birds reliably found near the home base, by code, each with its numbers of solid, medium
+// and faint spots within the miles chosen. Only the birds that the map would otherwise show are
+// looked at, and the answer is kept until the rows, the lists or a switch change.
+function birdsNearHome() {
+  if (!settings.homeMiles || !home) {
+    return new Map()
+  }
+  const key = [rowsVersion, listsVersion, home.lat, home.lng, settings.homeMiles,
+    settings.states.join(","), settings.showLifer, settings.showAdded, settings.showRarity,
+    settings.hidePersonal, settings.hideUnconfirmed].join("|")
+  if (nearHomeKept.key === key) {
+    return nearHomeKept.birds
+  }
+  const cutoff = Date.now() - FETCH_DAYS * 24 * HOUR_MS
+  const wanted = new Set()
+  for (const row of rows.values()) {
+    const item = itemOf(row, cutoff)
+    if (item) {
+      wanted.add(item.bird.code)
+    }
+  }
+  const birds = new Map()
+  for (const [code, birdRows] of rowsNearHome(wanted, false)) {
+    const spots = spotsNearHome(birdRows)
+    if (reliable(spots)) {
+      birds.set(code, spots)
+    }
+  }
+  nearHomeKept = { key, birds }
+  return birds
+}
+
+// Whether what is loaded so far already shows each of these birds reliable near home,
+// counting neither personal locations nor unconfirmed rarities. More reports can only add to
+// that, whatever the switches, so their lists in the states not yet read are not needed.
+function reliableSoFar(codes) {
+  const rowsOfBird = rowsNearHome(codes, true)
+  return Array.from(codes).every((code) => {
+    return rowsOfBird.has(code) && reliable(spotsNearHome(rowsOfBird.get(code)))
+  })
+}
+
+function reliable(spots) {
+  return spots.solid >= HOME_SOLID_SPOTS || spots.medium >= HOME_MEDIUM_SPOTS ||
+    spots.solid + spots.medium + spots.faint >= HOME_ANY_SPOTS
+}
+
+// The reports of the birds wanted near the home base, by code: within the miles chosen, and up
+// to NEARBY_KM beyond, where they still count for the spots at the edge; over the last
+// FETCH_DAYS days, whichever days are shown; from every state read, chosen or not; without
+// escapees, and without personal locations or unconfirmed rarities while those are hidden (or
+// always, when strict). A report counts for its species and, when it names a form, for that
+// form as well.
+function rowsNearHome(wanted, strict) {
+  const cutoff = Date.now() - FETCH_DAYS * 24 * HOUR_MS
+  const reachKm = settings.homeMiles * KM_PER_MILE + NEARBY_KM
+  const hidePersonal = strict || settings.hidePersonal
+  const hideUnconfirmed = strict || settings.hideUnconfirmed
+  const rowsOfBird = new Map()
+  for (const row of rows.values()) {
+    if (row.escapee || row.time < cutoff) {
+      continue
+    }
+    if ((hidePersonal && row.personal) || (hideUnconfirmed && row.flagged && !row.confirmed)) {
+      continue
+    }
+    if (kilometresApart(home, row) > reachKm) {
+      continue
+    }
+    for (const code of new Set([row.species, row.code])) {
+      if (code && wanted.has(code)) {
+        if (!rowsOfBird.has(code)) {
+          rowsOfBird.set(code, [])
+        }
+        rowsOfBird.get(code).push(row)
+      }
+    }
+  }
+  return rowsOfBird
+}
+
+// A bird's solid, medium and faint spots within the miles chosen of the home base. Each place is
+// shaded as the bird's own marker there would be. Places within NEARBY_KM of a better one are
+// the same spot, so that a stakeout with many personal locations counts once.
+function spotsNearHome(birdRows) {
+  const reachKm = settings.homeMiles * KM_PER_MILE
+  const latestAt = new Map()
+  for (const row of birdRows) {
+    const place = placeKey(row)
+    const latest = latestAt.get(place)
+    if (kilometresApart(home, row) <= reachKm && (!latest || row.time > latest.time)) {
+      latestAt.set(place, row)
+    }
+  }
+  const places = Array.from(latestAt.values(), (latest) => {
+    return { latest, level: evidenceLevel({ latest, ...evidenceNear(latest, birdRows) }) }
+  })
+  places.sort((first, second) => LEVEL_RANK[second.level] - LEVEL_RANK[first.level])
+  const spots = []
+  for (const place of places) {
+    if (!spots.some((spot) => kilometresApart(spot.latest, place.latest) <= NEARBY_KM)) {
+      spots.push(place)
+    }
+  }
+  return {
+    solid: spots.filter((spot) => spot.level === "solid").length,
+    medium: spots.filter((spot) => spot.level === "medium").length,
+    faint: spots.filter((spot) => spot.level === "faint").length,
+  }
+}
+
+// "1 solid, 4 medium, 12 faint spots": a bird's spots near home.
+function spotsText(spots) {
+  const parts = ["solid", "medium", "faint"].filter((level) => spots[level])
+    .map((level) => `${spots[level]} ${level}`)
+  const one = spots.solid + spots.medium + spots.faint === 1
+  return `${parts.join(", ")} ${one ? "spot" : "spots"}`
+}
+
+// The home base from its field, the note under the switch, and the home base on the map.
+function readHome() {
+  home = placeFromText(settings.homeText, "the home base")
+  showHomeNote()
+  drawHome()
+}
+
+function showHomeNote() {
+  const note = byId("homeNote")
+  if (!home) {
+    note.textContent = settings.homeText.trim() ?
+      "Home base not recognised: choose a town from the list, or type latitude, longitude." :
+      "Set a home base to leave out the birds reliably found near it."
+    return
+  }
+  const where = settings.homeMiles ? `within ${settings.homeMiles} mi of ${home.label}` :
+    "within the distance chosen"
+  const rule = `A species is left out when it has at least ${HOME_SOLID_SPOTS} solid ` +
+    `marker, ${HOME_MEDIUM_SPOTS} medium ones or ${HOME_ANY_SPOTS} of any shading, ${where} ` +
+    `over the last ${FETCH_DAYS} days.`
+  if (!settings.homeMiles) {
+    note.textContent = rule
+    return
+  }
+  const states = homeStates().map((state) => state.short)
+  note.textContent = states.length ?
+    `${rule} Read for this: ${states.join(", ")}. States the map does not cover are not read.` :
+    `No state the map covers is that close to ${home.label}, so nothing is left out.`
+}
+
+// The home base, with a dashed ring at the miles chosen, while the switch is on.
+function drawHome() {
+  homeLayer.clearLayers()
+  if (!home || !settings.homeMiles) {
+    return
+  }
+  const ring = L.circle([home.lat, home.lng], {
+    renderer: pinRenderer,
+    radius: settings.homeMiles * KM_PER_MILE * 1000,
+    color: HOME_INK,
+    weight: 1.5,
+    dashArray: "5 7",
+    fill: false,
+    interactive: false,
+  }).addTo(homeLayer)
+  ring.bringToBack()
+  const icon = L.divIcon({ className: "home-pin", html: "H", iconSize: [22, 22] })
+  L.marker([home.lat, home.lng], { icon, interactive: false, keyboard: false }).addTo(homeLayer)
+}
+
+function homePlace() {
+  return home ? `${home.lat},${home.lng}` : ""
+}
+
+// After the home base or the miles changed: load again unless the last load read all that is
+// needed now. That is so when the switch is off, or when the last load read, from the same home
+// base, every state now within reach, and stopped reading no bird for being reliable within
+// more miles than now: such a bird may be reliable only through places now out of reach,
+// while its lists nearer home were not read.
+function homeChanged() {
+  readHome()
+  const covered = !settings.homeMiles || !home || (homeRead.place === homePlace() &&
+    homeRead.miles <= settings.homeMiles &&
+    homeStates().every((state) => homeRead.states.has(state.code)))
+  if (!covered && taxa.size) {
+    loadEverything()
+  } else {
+    render()
+  }
+}
+
 // ---------------------------------------------------------------- loading
 
 async function loadEverything() {
   loadCount += 1
   const loadId = loadCount
-  const states = STATES.filter((state) => settings.states.includes(state.code))
+  // The states chosen, then those read only for the home base, which are not shown.
+  const chosen = STATES.filter((state) => settings.states.includes(state.code))
+  const nearHome = homeStates()
+  const states = chosen.concat(nearHome.filter((state) => !chosen.includes(state)))
   rows.clear()
+  rowsVersion += 1
   flaggedKeys.clear()
   loadedStates.clear()
+  homeRead = { place: homePlace(), miles: 0, states: new Set(nearHome.map((state) => state.code)) }
   problems = []
   truncatedStates = []
   loading = true
@@ -543,27 +808,34 @@ async function loadEverything() {
   }
   render()
 
-  const tasks = []
-  for (const state of states) {
+  const recentOf = new Map()
+  await runPool(states, async (state) => {
     await guarded(`the species list of ${state.short}`, async () => {
       const recent = await api("/api/recent", { region: state.code, back: FETCH_DAYS })
-      for (const code of wantedCodes(recent, state)) {
-        tasks.push({ state, code })
-      }
+      recentOf.set(state.code, recent)
     })
+  })
+  if (loadId !== loadCount) {
+    return
   }
+  const tasks = speciesTasks(chosen, nearHome, recentOf)
   let done = 0
   await runPool(tasks, async (task) => {
     if (loadId !== loadCount) {
       return
     }
-    await guarded(`${task.code} in ${task.state.short}`, async () => {
-      const parameters = { region: task.state.code, code: task.code, back: FETCH_DAYS }
-      const reports = await api("/api/species", parameters)
-      if (loadId === loadCount) {
-        addReports(reports, task.state.code, "species")
-      }
-    })
+    const skip = task.forHome && home && settings.homeMiles && reliableSoFar(task.birds)
+    if (skip) {
+      homeRead.miles = Math.max(homeRead.miles, settings.homeMiles)
+    } else {
+      await guarded(`${task.code} in ${task.state.short}`, async () => {
+        const parameters = { region: task.state.code, code: task.code, back: FETCH_DAYS }
+        const reports = await api("/api/species", parameters)
+        if (loadId === loadCount) {
+          addReports(reports, task.state.code, "species")
+        }
+      })
+    }
     done += 1
     if (loadId === loadCount) {
       setProgress(done, tasks.length)
@@ -575,7 +847,7 @@ async function loadEverything() {
   if (loadId !== loadCount) {
     return
   }
-  for (const state of states) {
+  for (const state of chosen) {
     loadedStates.add(state.code)
   }
   loading = false
@@ -591,6 +863,62 @@ async function guarded(what, work) {
   } catch (error) {
     problems.push(`${what}: ${error.message}`)
   }
+}
+
+// The species lists to read. Near the home base, nearest state first: every species reported
+// there that could be left out, being wanted or flagged in a state chosen. These come first,
+// so that a bird is left out before it would be shown, and a list read only for the home base
+// (forHome) is skipped once the states read before show reliable every bird it decides on:
+// the species, and its forms flagged in a state chosen. Then in each state chosen: every
+// species wanted there. A list is read once, whatever asks for it.
+function speciesTasks(chosen, nearHome, recentOf) {
+  const wantedIn = new Map()
+  for (const state of chosen) {
+    wantedIn.set(state.code, new Set(wantedCodes(recentOf.get(state.code) || [], state)))
+  }
+  const birdsOfSpecies = new Map()
+  function couldGo(species, code) {
+    if (!birdsOfSpecies.has(species)) {
+      birdsOfSpecies.set(species, new Set([species]))
+    }
+    birdsOfSpecies.get(species).add(code)
+  }
+  const tasks = []
+  const asked = new Set()
+  function ask(state, code) {
+    const key = `${state.code}/${code}`
+    if (!asked.has(key)) {
+      asked.add(key)
+      const forHome = !wantedIn.has(state.code) || !wantedIn.get(state.code).has(code)
+      tasks.push({ state, code, forHome, birds: birdsOfSpecies.get(code) })
+    }
+  }
+  if (nearHome.length) {
+    const chosenCodes = new Set(chosen.map((state) => state.code))
+    for (const codes of wantedIn.values()) {
+      codes.forEach((code) => couldGo(code, code))
+    }
+    for (const row of rows.values()) {
+      if (row.flagged && row.species && chosenCodes.has(row.region)) {
+        couldGo(row.species, row.code)
+      }
+    }
+    const nearestFirst = nearHome.slice().sort((first, second) => {
+      return kilometresToCorners(home, first.corners) - kilometresToCorners(home, second.corners)
+    })
+    for (const state of nearestFirst) {
+      for (const report of recentOf.get(state.code) || []) {
+        const species = speciesCodeOf(report.speciesCode)
+        if (species && birdsOfSpecies.has(species)) {
+          ask(state, species)
+        }
+      }
+    }
+  }
+  for (const state of chosen) {
+    wantedIn.get(state.code).forEach((code) => ask(state, code))
+  }
+  return tasks
 }
 
 // The species to ask for in one state: every reported species that is not on the life list or
@@ -625,8 +953,9 @@ function setProgress(done, total) {
 // ---------------------------------------------------------------- drawing
 
 function render() {
-  const shown = shownRows(settings.days)
-  drawList(shown)
+  const leftOut = new Map()
+  const shown = shownRows(settings.days, leftOut)
+  drawList(shown, leftOut)
   const focused = focusCode ? shown.filter((item) => item.bird.code === focusCode) : shown
   // The evidence for a bird counts every day that was read, whichever days are shown.
   const rowsOfBird = new Map()
@@ -637,7 +966,7 @@ function render() {
     rowsOfBird.get(item.bird.code).push(item.row)
   }
   const places = drawMarkers(focused, rowsOfBird)
-  drawStatus(focused, places)
+  drawStatus(focused, places, leftOut)
   for (const listener of renderListeners) {
     listener(shown, rowsOfBird)
   }
@@ -787,7 +1116,7 @@ function tagsFor(entry) {
   return tags
 }
 
-function drawList(shown) {
+function drawList(shown, leftOut) {
   const birds = new Map()
   for (const item of shown) {
     if (!birds.has(item.bird.code)) {
@@ -829,6 +1158,20 @@ function drawList(shown) {
   if (!birds.size && !loading) {
     list.append(element("div", "empty", "No reports match these settings."))
   }
+  if (leftOut.size) {
+    list.append(element("div", "group", `Left out: reliable near home (${leftOut.size})`))
+    const entries = Array.from(leftOut.values())
+    entries.sort((first, second) => first.bird.name.localeCompare(second.bird.name))
+    for (const entry of entries) {
+      if (wantedText && !normalise(entry.bird.name).includes(wantedText)) {
+        continue
+      }
+      const line = element("div", "left-out")
+      line.append(element("span", "name", entry.bird.name))
+      line.append(element("span", "hint", spotsText(entry)))
+      list.append(line)
+    }
+  }
 }
 
 function birdButton(entry) {
@@ -850,7 +1193,7 @@ function birdButton(entry) {
   return button
 }
 
-function drawStatus(shown, places) {
+function drawStatus(shown, places, leftOut) {
   const status = byId("status")
   const birds = new Set(shown.map((item) => item.bird.code))
   const subject = focusCode && shown.length ? shown[0].bird.name : `${birds.size} species`
@@ -860,6 +1203,9 @@ function drawStatus(shown, places) {
   }
   if (!life.size) {
     parts.push("add your life list under Your lists to see lifers")
+  }
+  if (leftOut.size) {
+    parts.push(`${leftOut.size} left out as reliable within ${settings.homeMiles} mi of home`)
   }
   if (truncatedStates.length) {
     const where = truncatedStates.join(", ")
@@ -923,6 +1269,32 @@ function wireControls() {
     chip.append(box, state.short)
     byId("states").append(chip)
   }
+  // The towns, offered under both the home base and the route's start.
+  for (const [label] of TOWNS) {
+    const option = element("option")
+    option.value = label
+    byId("towns").append(option)
+  }
+  const homeText = byId("homeText")
+  homeText.value = settings.homeText
+  homeText.addEventListener("change", () => {
+    settings.homeText = homeText.value
+    saveSettings()
+    homeChanged()
+  })
+  for (const button of byId("homeMiles").querySelectorAll("button")) {
+    const miles = Number(button.dataset.miles)
+    button.setAttribute("aria-checked", String(miles === settings.homeMiles))
+    button.addEventListener("click", () => {
+      settings.homeMiles = miles
+      for (const other of byId("homeMiles").querySelectorAll("button")) {
+        other.setAttribute("aria-checked", String(other === button))
+      }
+      saveSettings()
+      homeChanged()
+    })
+  }
+  readHome()
   for (const name of ["showLifer", "showAdded", "showRarity", "hideUnconfirmed", "hidePersonal"]) {
     const box = byId(name)
     box.checked = settings[name]
@@ -964,9 +1336,21 @@ function wireControls() {
   })
 }
 
+// The corners of the states chosen, together, or of New England while none is chosen.
+function chosenCorners() {
+  const chosen = STATES.filter((state) => settings.states.includes(state.code))
+  const states = chosen.length ? chosen :
+    STATES.filter((state) => NEW_ENGLAND.includes(state.code))
+  const bounds = L.latLngBounds(states[0].corners)
+  for (const state of states.slice(1)) {
+    bounds.extend(L.latLngBounds(state.corners))
+  }
+  return bounds
+}
+
 function startMap() {
   map = L.map("map", { zoomSnap: 0.5 })
-  map.fitBounds(NEW_ENGLAND)
+  map.fitBounds(chosenCorners())
   const credit = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> ' +
     'contributors &middot; Bird data: <a href="https://ebird.org">eBird.org</a>'
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -974,6 +1358,7 @@ function startMap() {
     attribution: credit,
   }).addTo(map)
   pinRenderer = L.canvas({ padding: 0.5 })
+  homeLayer = L.layerGroup().addTo(map)
   markerLayer = L.layerGroup().addTo(map)
   map.on("dragstart", () => {
     userMovedMap = true

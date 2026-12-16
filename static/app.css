@@ -201,7 +201,8 @@ input[type="text"] {
 
 .stop-badge,
 .leaflet-tooltip.stop-number,
-.start-pin {
+.start-pin,
+.home-pin {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -229,6 +230,12 @@ input[type="text"] {
   width: 24px;
   height: 24px;
   background: #1d2327;
+}
+
+/* The home base, while birds near it are left out. Not clickable: markers
+   under it still are. */
+.home-pin {
+  background: #5b656c;
 }
 
 .stop-birds {
@@ -569,6 +576,25 @@ textarea {
 .empty {
   color: var(--ink-soft);
   padding: 6px 0;
+}
+
+/* A bird left out because it is reliably found near the home base. */
+.left-out {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 8px;
+  color: var(--ink-soft);
+}
+
+.left-out .name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.left-out .hint {
+  flex: none;
 }
 
 footer {

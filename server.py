@@ -1,5 +1,6 @@
-"""Needs map: a page on this computer that maps recent New England reports of the birds you
-still need (not on your life list), of species you add by hand and of flagged rarities.
+"""Needs map: a page on this computer that maps recent reports, in New England and Colorado, of
+the birds you still need (not on your life list), of species you add by hand and of flagged
+rarities.
 
 Start it from this folder, then open http://localhost:8766 in a browser:
     python3 -I -B server.py
@@ -34,11 +35,11 @@ What goes where:
 
 Routes (JSON). GET: /api/taxonomy, /api/notable?region=&back=, /api/recent?region=&back=,
 /api/species?region=&code=&back=, /api/birdfinder?region=. The regions are the six New England
-states. POST: /api/drive-matrix {sources, targets, kept_only} and /api/drive-legs {points},
-and /api/conditions {points, day}, with points as {lat, lng}; kept_only answers from the kept
-times alone and sends nothing. Forecasts are kept in memory for 30 minutes and tide tables
-for 12 hours; the weather service's grid for a position and the list of tide stations are
-kept in cache/.
+states and Colorado. POST: /api/drive-matrix {sources, targets, kept_only} and /api/drive-legs
+{points}, and /api/conditions {points, day}, with points as {lat, lng}; kept_only answers from
+the kept times alone and sends nothing. Forecasts are kept in memory for 30 minutes and tide
+tables for 12 hours; the weather service's grid for a position and the list of tide stations
+are kept in cache/.
 eBird's answers are kept for 15 minutes (flagged reports) or 30 minutes (a state's and a
 species' lists, which eBird itself updates hours behind), in memory and in
 cache/ebird_reports.json, so that starting again does not ask for them again. That file holds
@@ -114,7 +115,7 @@ EARLIER_FILE = CACHE / "earlier_checklists.json"
 EARLIER_KEPT_DAYS = 8
 TAXONOMY_KEPT_SECONDS = 30 * 24 * 3600
 MAX_DAYS_BACK = 30
-REGIONS = ("US-CT", "US-MA", "US-ME", "US-NH", "US-RI", "US-VT")
+REGIONS = ("US-CT", "US-MA", "US-ME", "US-NH", "US-RI", "US-VT", "US-CO")
 BIRDFINDER = "https://birdfinder.net/region.php?region="
 BIRDFINDER_ROW = re.compile(r'<tr role="row">(.*?)</tr>', re.S)
 BIRDFINDER_CELL = re.compile(r'<td role="cell">(.*?)</td>', re.S)
@@ -167,6 +168,7 @@ KM_PER_DEGREE = 111.2
 PERSONAL_LOCATION = "Personal location"
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/towns.js": ("towns.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/conditions.js": ("conditions.js", "text/javascript; charset=utf-8"),
     "/planner.js": ("planner.js", "text/javascript; charset=utf-8"),
@@ -528,7 +530,7 @@ def read_birdfinder(region):
 
 
 def checked_region(region):
-    """Return a region code if it is one of the six New England states."""
+    """Return a region code if it is one of the six New England states or Colorado."""
     if region not in REGIONS:
         raise BadRequest("the region must be one of " + ", ".join(REGIONS))
     return region

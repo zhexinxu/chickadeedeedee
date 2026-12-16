@@ -11,8 +11,8 @@
 <aside id="panel">
   <header>
     <h1>Needs Map</h1>
-    <p class="lede">Recent New England reports of birds you still need, species you add,
-      and flagged rarities.</p>
+    <p class="lede">Recent reports, in New England and Colorado, of birds you still need,
+      species you add, and flagged rarities.</p>
   </header>
 
   <section class="controls">
@@ -27,6 +27,21 @@
     <div class="control">
       <span class="label">States</span>
       <div class="chips" id="states"></div>
+    </div>
+    <div class="control">
+      <label class="label" for="homeText">Home base</label>
+      <input type="text" id="homeText" list="towns" autocomplete="off" spellcheck="false"
+        placeholder="Town, or latitude, longitude">
+    </div>
+    <div class="control">
+      <span class="label" id="homeMilesLabel">Leave out birds reliably found near home</span>
+      <div class="segments" id="homeMiles" role="radiogroup" aria-labelledby="homeMilesLabel">
+        <button type="button" data-miles="0" role="radio">Off</button>
+        <button type="button" data-miles="50" role="radio">50 mi</button>
+        <button type="button" data-miles="100" role="radio">100 mi</button>
+        <button type="button" data-miles="200" role="radio">200 mi</button>
+      </div>
+      <p class="note" id="homeNote"></p>
     </div>
     <div class="control">
       <span class="label">Show</span>
@@ -178,6 +193,7 @@
   </aside>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="/towns.js"></script>
 <script src="/app.js"></script>
 <script src="/conditions.js"></script>
 <script src="/planner.js"></script>

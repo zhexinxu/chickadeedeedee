@@ -1,7 +1,7 @@
 # chickadeedeedee
 
-A map of the birds you still need in New England. It runs on your own computer and shows recent
-eBird reports of:
+A map of the birds you still need in New England and Colorado. It runs on your own computer and
+shows recent eBird reports of:
 
 - **Lifers**: species not on your life list.
 - **Added species**: species you choose to follow even though you have seen them.
@@ -40,7 +40,8 @@ If you keep your life list as a file in this folder, name it `life_list` with an
 
 ## The map
 
-- Choose the last 1, 3 or 7 days and any of the six states.
+- Choose the last 1, 3 or 7 days and any of the seven states: the six of New England, and
+  Colorado.
 - A bigger marker means more birds of one species, or more species (numbered).
 - A fainter marker means less evidence, at or within 2 km, that the bird can be found again.
   The evidence is counted in points over the last 7 days, whichever days are shown: 2 or
@@ -55,6 +56,27 @@ If you keep your life list as a file in this folder, name it `life_list` with an
   has been run.
 - Rarities not yet confirmed by a reviewer, and personal locations, can be hidden.
 - A marker's box can read the rain, wind and tide there.
+
+## The home base
+
+- **Home base**: a town from the list, or a latitude and longitude. It is Boston, MA until you
+  change it. It stays in the browser and is never sent anywhere.
+- **Leave out birds reliably found near home**: off, or within 50, 100 or 200 miles. A species
+  is left out, from the map, the list and the route panel, when within that distance of the
+  home base, over the last 7 days, it has at least 1 solid marker or 5 medium ones (it can be
+  found again at a known place), or 15 markers of any shading (it is widespread, as a Winter
+  Wren is in winter: seen once here and once there). The markers are shaded as on the map: the
+  species' own marker at each place, as when it is picked in the list. Markers within 2 km of a
+  better one count as one, so that a stakeout with many personal locations counts once.
+  Personal locations and unconfirmed rarities count unless they are hidden; escapees never
+  count. The species left out are listed under the others, with their markers near home.
+- To know, the page also reads the states it covers that come within that distance of the home
+  base, chosen or not: their rarities, their species lists, and the list of each species that
+  could be left out. It reads those first, nearest state first, so that a bird is left out
+  before it is shown. Once what it has read leaves a species out (without personal locations
+  or unconfirmed rarities), it reads no more of that species' lists for the home base, so the
+  markers listed for it are those found by then. States the map does not cover are not read:
+  the part of New York within 200 miles of Boston does not count.
 
 ## The route panel
 
@@ -97,8 +119,11 @@ Git ignores all of these:
 
 ## Limits
 
-- New England only: the six states, a fixed list of towns, and United States forecasts and
-  tides.
+- New England and Colorado only: the seven states, a fixed list of towns, and United States
+  forecasts and tides (Colorado has none).
+- Times are read as this computer's own. On a computer set to Eastern time, Colorado's reports
+  look two hours older than they are, so the 1-day view can miss some, and the route panel's
+  "today" is this computer's day.
 - eBird limits how often a key may ask. A full load asks for one list per needed species per
   state, so the program paces itself, slows down when eBird refuses, and keeps answers for 15
   to 30 minutes. Reloading many times within an hour can still leave some species unread for a
@@ -117,7 +142,7 @@ Git ignores all of these:
 | `server.py` | The program: serves the page and asks the services above. |
 | `ebird_api.py` | Reads the key file and calls the eBird API. |
 | `public_pages.py` | Reads the public pages that need no key. |
-| `static/` | The page: `index.html`, `app.js` (map and lists), `conditions.js` (rain, wind and tide), `planner.js` (routes), `app.css`. |
+| `static/` | The page: `index.html`, `towns.js` (the towns a start or home base can be named by), `app.js` (map, lists and home base), `conditions.js` (rain, wind and tide), `planner.js` (routes), `app.css`. |
 
 ## Credits
 
