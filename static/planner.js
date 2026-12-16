@@ -1440,14 +1440,18 @@ function tickTarget(code, ticked) {
   setTargets(targets)
 }
 
-// Over the list on the left: the targets by name, with a button to plan around them and one
-// to clear them, or how to choose some.
+// Over the list on the left: the targets by name, or how to choose some, and buttons to tick
+// every species listed, to untick every target and to plan around them. A button with
+// nothing to do is greyed out.
 function showListTargets() {
   const count = settings.targets.length
   const text = count ? `${count === 1 ? "1 target" : `${count} targets`}: ` +
     `${namesText(settings.targets)}.` : "Tick species to plan a route or a trip around them."
   byId("listTargetsText").textContent = text
-  byId("listTargetsButtons").hidden = !count
+  const boxes = Array.from(byId("speciesList").querySelectorAll("input.pick"))
+  byId("selectListTargets").disabled = boxes.every((box) => box.checked)
+  byId("clearListTargets").disabled = !count
+  byId("planTargets").hidden = !count
 }
 
 function showTargetsSummary(candidates) {
@@ -1607,6 +1611,14 @@ function wirePlanner() {
     if (!settings.start) {
       byId("startText").focus()
     }
+  })
+  // Every species the list shows: all those on show, or those a search has found.
+  byId("selectListTargets").addEventListener("click", () => {
+    const codes = new Set(settings.targets)
+    for (const box of byId("speciesList").querySelectorAll("input.pick")) {
+      codes.add(box.value)
+    }
+    setTargets(Array.from(codes))
   })
   byId("clearListTargets").addEventListener("click", () => {
     setTargets([])

@@ -113,9 +113,11 @@
     </div>
     <div class="list-targets">
       <span class="hint" id="listTargetsText"></span>
-      <div class="row" id="listTargetsButtons" hidden>
-        <button type="button" class="button" id="planTargets">Plan around them</button>
-        <button type="button" class="button quiet" id="clearListTargets">Clear</button>
+      <div class="row">
+        <button type="button" class="button quiet" id="selectListTargets"
+          title="Tick every species in the list below">Select all</button>
+        <button type="button" class="button quiet" id="clearListTargets">Deselect all</button>
+        <button type="button" class="button" id="planTargets" hidden>Plan around them</button>
       </div>
     </div>
     <div id="speciesList"></div>

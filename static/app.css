@@ -547,6 +547,11 @@ textarea {
   font-weight: 500;
 }
 
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .warning {
   padding: 8px 10px;
   border-radius: 8px;
@@ -665,6 +670,13 @@ textarea {
   flex-direction: column;
   gap: 6px;
   font-size: 13px;
+}
+
+/* Select all and Deselect all side by side, Plan around them under them where they leave too
+   little room. */
+.list-targets .row {
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .tag {

@@ -101,11 +101,12 @@ If you keep your life list as a file in this folder, name it `life_list` with an
 - **Target species**: the birds to plan around. Tick them here, among those reported at a
   public hotspot within reach of the start (**Select all** ticks them all and **Clear** none),
   or in the species list on the left, where every species on show has a tick before its name.
-  Over that list, **Plan around them** plans from the start and **Clear** unticks them all.
-  A stop that adds a target always comes before one that does not, whatever the kinds; other
-  birds then only choose between such stops and fill the time and the days left over. The
-  plan says how many targets it covers, and names those no stop within reach has and those it
-  found no room for. The targets stay in the browser.
+  Over that list, **Select all** ticks every species it lists (those a search has found, while
+  one is typed), **Deselect all** unticks every target, and **Plan around them** plans from
+  the start. A stop that adds a target always comes before one that does not, whatever the
+  kinds; other birds then only choose between such stops and fill the time and the days left
+  over. The plan says how many targets it covers, and names those no stop within reach has
+  and those it found no room for. The targets stay in the browser.
 - **Favor birds not reported within 45 minutes of the start**: with a long driving limit, a
   bird you cannot get near the start counts three times at stops farther away.
 - The stops of a route, and of each day, are put in the order that drives least, among the
