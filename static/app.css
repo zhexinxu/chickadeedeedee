@@ -201,7 +201,8 @@ input[type="text"] {
 
 .stop-badge,
 .leaflet-tooltip.stop-number,
-.start-pin {
+.start-pin,
+.home-pin {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -231,6 +232,12 @@ input[type="text"] {
   background: #1d2327;
 }
 
+/* The home base, while birds near it are left out. Not clickable: markers
+   under it still are. */
+.home-pin {
+  background: #5b656c;
+}
+
 .stop-birds {
   margin: 6px 0 0 30px;
   padding: 0;
@@ -254,6 +261,83 @@ input[type="text"] {
 
 .stop-birds .glyph {
   margin-top: 3px;
+}
+
+/* The target species: a box in the route panel whose list scrolls on its own. */
+#planner #targetsBox {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+}
+
+#planner #targetsBox[open] {
+  gap: 8px;
+}
+
+.target-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.target-list .group {
+  margin: 8px 0 2px;
+}
+
+.target-list .group:first-child {
+  margin-top: 0;
+}
+
+.target {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 7px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.target:hover {
+  background: var(--ground);
+}
+
+.target input {
+  margin: 0;
+  align-self: center;
+  accent-color: var(--accent);
+}
+
+.target .name {
+  overflow-wrap: anywhere;
+}
+
+/* A trip's totals, over all its days. */
+.trip-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--route) 8%, transparent);
+  font-size: 13px;
+}
+
+/* On the map, the stops of a trip's other days, marked with their day. */
+.leaflet-tooltip.day-number {
+  padding: 1px 5px;
+  border: 1.5px solid var(--route);
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--route);
+  font: 700 11px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  box-shadow: none;
+}
+
+.leaflet-tooltip.day-number::before {
+  display: none;
 }
 
 h1 {
@@ -463,6 +547,11 @@ textarea {
   font-weight: 500;
 }
 
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .warning {
   padding: 8px 10px;
   border-radius: 8px;
@@ -556,6 +645,40 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+/* A species' line: the route panel's target tick, then the species' button. */
+.bird-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bird-line .pick {
+  flex: none;
+  margin: 0 2px 0 6px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.bird-line .bird {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Over the list: the targets ticked in it, and what to do with them. */
+.list-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+/* Select all and Deselect all side by side, Plan around them under them where they leave too
+   little room. */
+.list-targets .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .tag {
   display: inline-block;
   margin-left: 6px;
@@ -569,6 +692,25 @@ textarea {
 .empty {
   color: var(--ink-soft);
   padding: 6px 0;
+}
+
+/* A bird left out because it is reliably found near the home base. */
+.left-out {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 8px;
+  color: var(--ink-soft);
+}
+
+.left-out .name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.left-out .hint {
+  flex: none;
 }
 
 footer {

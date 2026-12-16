@@ -1,14 +1,15 @@
 # chickadeedeedee
 
-A map of the birds you still need in New England. It runs on your own computer and shows recent
-eBird reports of:
+A map of the birds you still need in New England and Colorado. It runs on your own computer and
+shows recent eBird reports of:
 
 - **Lifers**: species not on your life list.
 - **Added species**: species you choose to follow even though you have seen them.
 - **Rare non-lifers**: flagged rarities that are already on your list.
 
 A route panel recommends up to three routes of public hotspots for a start, a driving limit and
-a time in the field, and shows rain, wind and tide at each stop.
+a time in the field, or plans a trip of up to seven days, around target species if you pick
+some. It shows rain, wind and tide at each stop.
 
 ## Run it
 
@@ -40,7 +41,8 @@ If you keep your life list as a file in this folder, name it `life_list` with an
 
 ## The map
 
-- Choose the last 1, 3 or 7 days and any of the six states.
+- Choose the last 1, 3 or 7 days and any of the seven states: the six of New England, and
+  Colorado.
 - A bigger marker means more birds of one species, or more species (numbered).
 - A fainter marker means less evidence, at or within 2 km, that the bird can be found again.
   The evidence is counted in points over the last 7 days, whichever days are shown: 2 or
@@ -56,16 +58,61 @@ If you keep your life list as a file in this folder, name it `life_list` with an
 - Rarities not yet confirmed by a reviewer, and personal locations, can be hidden.
 - A marker's box can read the rain, wind and tide there.
 
+## The home base
+
+- **Home base**: a town from the list, or a latitude and longitude. It is Boston, MA until you
+  change it. It stays in the browser and is never sent anywhere.
+- **Leave out birds reliably found near home**: off, or within 50, 100 or 200 miles. A species
+  is left out, from the map, the list and the route panel, when within that distance of the
+  home base, over the last 7 days, it has at least 1 solid marker or 5 medium ones (it can be
+  found again at a known place), or 15 markers of any shading (it is widespread, as a Winter
+  Wren is in winter: seen once here and once there). The markers are shaded as on the map: the
+  species' own marker at each place, as when it is picked in the list. Markers within 2 km of a
+  better one count as one, so that a stakeout with many personal locations counts once.
+  Personal locations and unconfirmed rarities count unless they are hidden; escapees never
+  count. The species left out are listed under the others, with their markers near home.
+- To know, the page also reads the states it covers that come within that distance of the home
+  base, chosen or not: their rarities, their species lists, and the list of each species that
+  could be left out. It reads those first, nearest state first, so that a bird is left out
+  before it is shown. Once what it has read leaves a species out (without personal locations
+  or unconfirmed rarities), it reads no more of that species' lists for the home base, so the
+  markers listed for it are those found by then. States the map does not cover are not read:
+  the part of New York within 200 miles of Boston does not count.
+
 ## The route panel
 
 - **Start**: a town from the list, a latitude and longitude, or a point picked on the map. No
   address service is asked.
 - **Drive up to**: one way, from the start to any stop. Each further stop of a route is
   within 30 minutes of the one before.
+- **Time in the field**: the stays at the stops and the drives between them, on each day. The
+  drive out from the start and back is not counted.
+- **Days**: 1 day recommends up to three routes that share no stop. 2 to 7 days plan a trip,
+  one route a day, each out from the start and back:
+  - no stop is visited on two days;
+  - each day grows from one stop by short hops, so its stops lie close together;
+  - a bird counts once in the whole trip, so each day goes for the birds the days before it
+    miss. A day lists the birds it adds first, then those an earlier day has.
+
+  When every bird within reach fits in fewer days, the last days are left free.
+- **Time of day**: the morning or the afternoon.
+- **Starting**: today or one of the next six days. Each further day of a trip is the next
+  date. Rain, wind and tide are read up to eight days ahead, so a later day shows none.
+- **Target species**: the birds to plan around. Tick them here, among those reported at a
+  public hotspot within reach of the start (**Select all** ticks them all and **Clear** none),
+  or in the species list on the left, where every species on show has a tick before its name.
+  Over that list, **Select all** ticks every species it lists (those a search has found, while
+  one is typed), **Deselect all** unticks every target, and **Plan around them** plans from
+  the start. A stop that adds a target always comes before one that does not, whatever the
+  kinds; other birds then only choose between such stops and fill the time and the days left
+  over. The plan says how many targets it covers, and names those no stop within reach has
+  and those it found no room for. The targets stay in the browser.
 - **Favor birds not reported within 45 minutes of the start**: with a long driving limit, a
   bird you cannot get near the start counts three times at stops farther away.
-- **Rain, wind and tide for**: today or one of the next six days, for the morning or the
-  afternoon.
+- The stops of a route, and of each day, are put in the order that drives least, among the
+  orders that keep every hop within 30 minutes and the day within its time in the field.
+- The map draws the chosen route or day in blue. On a trip it draws the other days' stops
+  faintly, each marked with its day (D2 for day 2); pick a day in the list to draw it.
 - A recommended stop is always a public hotspot, never a personal location.
 
 ## What is sent where
@@ -97,8 +144,11 @@ Git ignores all of these:
 
 ## Limits
 
-- New England only: the six states, a fixed list of towns, and United States forecasts and
-  tides.
+- New England and Colorado only: the seven states, a fixed list of towns, and United States
+  forecasts and tides (Colorado has none).
+- Times are read as this computer's own. On a computer set to Eastern time, Colorado's reports
+  look two hours older than they are, so the 1-day view can miss some, and the route panel's
+  "today" is this computer's day.
 - eBird limits how often a key may ask. A full load asks for one list per needed species per
   state, so the program paces itself, slows down when eBird refuses, and keeps answers for 15
   to 30 minutes. Reloading many times within an hour can still leave some species unread for a
@@ -109,6 +159,10 @@ Git ignores all of these:
   for at most one request a second and promises no availability. Without it the page
   estimates times from straight-line distance and says "about".
 - The forecast has rain chance, wind and temperature by the hour, and no gusts.
+- A trip is planned a day at a time, the best day first: it never gives up birds on one day
+  for more on a later one. Two targets whose stops are over 30 minutes' drive apart go on
+  different days, even when both are near the start.
+- How fresh a report is counts from today, whichever day a route or a day of a trip is for.
 
 ## Files
 
@@ -117,7 +171,7 @@ Git ignores all of these:
 | `server.py` | The program: serves the page and asks the services above. |
 | `ebird_api.py` | Reads the key file and calls the eBird API. |
 | `public_pages.py` | Reads the public pages that need no key. |
-| `static/` | The page: `index.html`, `app.js` (map and lists), `conditions.js` (rain, wind and tide), `planner.js` (routes), `app.css`. |
+| `static/` | The page: `index.html`, `towns.js` (the towns a start or home base can be named by), `app.js` (map, lists and home base), `conditions.js` (rain, wind and tide), `planner.js` (routes and trips), `app.css`. |
 
 ## Credits
 
