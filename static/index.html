@@ -111,6 +111,13 @@
       <input type="search" id="search" placeholder="Find a species" aria-label="Find a species">
       <button type="button" class="button quiet" id="clearFocus" hidden>Show all</button>
     </div>
+    <div class="list-targets">
+      <span class="hint" id="listTargetsText"></span>
+      <div class="row" id="listTargetsButtons" hidden>
+        <button type="button" class="button" id="planTargets">Plan around them</button>
+        <button type="button" class="button quiet" id="clearListTargets">Clear</button>
+      </div>
+    </div>
     <div id="speciesList"></div>
   </section>
 
@@ -159,17 +166,43 @@
           </select>
         </div>
       </div>
-      <div class="control">
-        <span class="label">Time of day</span>
-        <div class="segments" id="halfDay" role="radiogroup" aria-label="Time of day">
-          <button type="button" data-half="morning" role="radio">Morning</button>
-          <button type="button" data-half="afternoon" role="radio">Afternoon</button>
+      <div class="pair">
+        <div class="control">
+          <label class="label" for="tripDays">Days</label>
+          <select id="tripDays">
+            <option value="1">1 day</option>
+            <option value="2">2 days</option>
+            <option value="3">3 days</option>
+            <option value="4">4 days</option>
+            <option value="5">5 days</option>
+            <option value="6">6 days</option>
+            <option value="7">7 days</option>
+          </select>
+        </div>
+        <div class="control">
+          <span class="label">Time of day</span>
+          <div class="segments" id="halfDay" role="radiogroup" aria-label="Time of day">
+            <button type="button" data-half="morning" role="radio">Morning</button>
+            <button type="button" data-half="afternoon" role="radio">Afternoon</button>
+          </div>
         </div>
       </div>
       <div class="control">
-        <label class="label" for="planDay">Rain, wind and tide for</label>
+        <label class="label" for="planDay">Starting</label>
         <select id="planDay"></select>
       </div>
+      <details id="targetsBox">
+        <summary>Target species <span class="hint" id="targetsSummary"></span></summary>
+        <div class="row">
+          <button type="button" class="button quiet" id="selectAllTargets">Select all</button>
+          <button type="button" class="button quiet" id="clearTargets">Clear</button>
+        </div>
+        <div id="targetList" class="target-list"></div>
+        <p class="note">With targets chosen, routes go for them first. Other birds only choose
+          between stops with the same targets, and fill the time the targets leave. The list
+          holds the species reported at a hotspot within reach of the start. Any species on
+          show can also be ticked in the list on the left.</p>
+      </details>
       <label class="check"><input type="checkbox" id="preferFar">
         Favor birds not reported within 45 minutes of the start</label>
       <label class="check"><input type="checkbox" id="useRouter">
@@ -185,6 +218,10 @@
         never recommended. With the first switch on, a bird with no report within 45 minutes of
         the start counts three times at stops farther away, and less the better it is reported
         nearer.</p>
+      <p class="note">A trip of several days goes out from the start and back each day. It
+        visits no stop twice, keeps each day's stops close together, and counts each bird once,
+        so that each day goes for birds the days before it miss. A route's stops, and each
+        day's, are put in the order that drives least.</p>
       <p class="note">Rain and wind are the National Weather Service's hourly forecast, which
         has no gusts. Tides are NOAA's predictions for the nearest station within 12 km. The
         weather service gets each stop's position, rounded to about a kilometre, and never the

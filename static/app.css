@@ -263,6 +263,83 @@ input[type="text"] {
   margin-top: 3px;
 }
 
+/* The target species: a box in the route panel whose list scrolls on its own. */
+#planner #targetsBox {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+}
+
+#planner #targetsBox[open] {
+  gap: 8px;
+}
+
+.target-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.target-list .group {
+  margin: 8px 0 2px;
+}
+
+.target-list .group:first-child {
+  margin-top: 0;
+}
+
+.target {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 7px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.target:hover {
+  background: var(--ground);
+}
+
+.target input {
+  margin: 0;
+  align-self: center;
+  accent-color: var(--accent);
+}
+
+.target .name {
+  overflow-wrap: anywhere;
+}
+
+/* A trip's totals, over all its days. */
+.trip-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--route) 8%, transparent);
+  font-size: 13px;
+}
+
+/* On the map, the stops of a trip's other days, marked with their day. */
+.leaflet-tooltip.day-number {
+  padding: 1px 5px;
+  border: 1.5px solid var(--route);
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--route);
+  font: 700 11px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  box-shadow: none;
+}
+
+.leaflet-tooltip.day-number::before {
+  display: none;
+}
+
 h1 {
   margin: 0;
   font-size: 22px;
@@ -561,6 +638,33 @@ textarea {
 .bird .hint {
   flex: none;
   font-variant-numeric: tabular-nums;
+}
+
+/* A species' line: the route panel's target tick, then the species' button. */
+.bird-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bird-line .pick {
+  flex: none;
+  margin: 0 2px 0 6px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.bird-line .bird {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Over the list: the targets ticked in it, and what to do with them. */
+.list-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
 }
 
 .tag {

@@ -6,6 +6,12 @@
 // three routes of hotspots that lie close together, draws the chosen route's stops as blue
 // circles and lists each stop's birds with the hotspot they were reported at.
 //
+// For a trip of two to seven days it plans one route a day, each out from the start and back:
+// no stop is visited on two days, each day's stops lie close together, and a bird counts once
+// in the whole trip, so that each day goes for birds the days before it miss. Target species,
+// when some are chosen, come before every other bird. The stops of a route, or of a day, are
+// put in the order that drives least.
+//
 // Driving times come from a routing service while its switch is on: the page asks the local
 // server, which asks a public Valhalla server (OpenStreetMap data) and keeps every answer on
 // this computer. The service is sent positions only: the start, rounded here to two decimals
@@ -29,15 +35,22 @@ const PLAN_DEFAULTS = {
   planOn: false,
   useRouter: true,
   preferFar: true,
+  tripDays: 1,
+  targets: [],
 }
-// How much one bird adds to a stop: its kind, times how well reported, how fresh and whether it
-// has been seen in the chosen half of the day.
+// How much one bird adds to a stop: its weight (its kind's, or see NOT_TARGET_FACTOR), times
+// how well reported, how fresh and whether it has been seen in the chosen half of the day.
 const KIND_WEIGHT = { lifer: 1, added: 0.7, rarity: 0.3 }
 const RELIABILITY = { solid: 1, medium: 0.75, faint: 0.5 }
 const FRESHNESS_LOST_A_DAY = 0.1
 const LEAST_FRESHNESS = 0.4
 const OTHER_HALF_FACTOR = 0.4
 const NO_CLOCK_FACTOR = 0.7
+// With target species chosen, a target weighs 1 whatever its kind, and any other bird this
+// share of its usual weight: enough to choose between stops that add the same targets, and to
+// fill the time and the days the targets leave free, but never enough to come before a stop
+// that adds a target.
+const NOT_TARGET_FACTOR = 1e-5
 // With the switch for it on, a bird counts for more at a stop over NEAR_MINUTES from the
 // start when it is not reported nearer: FAR_WEIGHT times with no report nearer, and less
 // the better it is reported nearer. Stops within NEAR_MINUTES keep their plain values. Of
@@ -62,6 +75,12 @@ const ROUTE_OPTIONS = 3
 const ANCHORS_TRIED = 12
 const BIRDS_LISTED = 8
 const ROUTE_BLUE = "#1d6fe0"
+// Every order of a route's stops is tried up to this many stops (see orderStops).
+const MOST_ORDERED_STOPS = 8
+// After a target is ticked or unticked, planning waits this long for the next tick.
+const TARGETS_REPLAN_MS = 600
+// Targets a plan leaves out are named up to this many, and the rest counted.
+const NAMES_LISTED = 6
 // The routing service. One matrix request holds at most 100 pairs of places, none over 150 km
 // apart, and it gives no answer beyond about an hour's drive (BLANK_MEANS_OVER minutes is
 // taken as the least such a drive can be).
@@ -99,11 +118,16 @@ const DRIVE_NOTES = {
     "straight-line distance, so water or mountains in the way are not seen.",
 }
 
+// The routes shown (on a trip, one a day), which is chosen, the rows they were drawn from, the
+// birds at the stops within reach, and the names of the birds on show, by code.
 const plan = {
   options: [],
+  trip: false,
   chosen: 0,
   shown: [],
   rowsOfBird: new Map(),
+  names: new Map(),
+  reachable: new Set(),
   origin: null,
   byService: false,
   signature: "",
@@ -123,6 +147,8 @@ let serviceProblem = ""
 let routeLayer = null
 let startMarker = null
 let pickingStart = false
+let targetsSignature = ""
+let replanTimer = 0
 
 // ---------------------------------------------------------------- estimates
 
@@ -388,11 +414,22 @@ function halfDayMatch(birdRows, half) {
   return { factor: OTHER_HALF_FACTOR, note: `${seenIn} only so far` }
 }
 
-function birdValue(entry) {
+// How well a bird's reports promise it at a spot: how well reported, how fresh and whether it
+// has been seen in the chosen half of the day.
+function birdStrength(entry) {
   const reliability = RELIABILITY[evidenceLevel(entry)]
   const daysOld = (Date.now() - entry.latest.time) / (24 * HOUR_MS)
   const freshness = Math.max(LEAST_FRESHNESS, 1 - FRESHNESS_LOST_A_DAY * daysOld)
-  return KIND_WEIGHT[entry.kind] * reliability * freshness * entry.halfDay.factor
+  return reliability * freshness * entry.halfDay.factor
+}
+
+// A bird's weight: its kind's, or with targets chosen 1 for a target and next to nothing for
+// any other bird (see NOT_TARGET_FACTOR).
+function birdWeight(code, kind, targets) {
+  if (!targets.size) {
+    return KIND_WEIGHT[kind]
+  }
+  return targets.has(code) ? 1 : KIND_WEIGHT[kind] * NOT_TARGET_FACTOR
 }
 
 // ---------------------------------------------------------------- stops and routes
@@ -400,6 +437,7 @@ function birdValue(entry) {
 // The public hotspots within a straight distance of the start, each with its birds and a
 // value. The distance is as far as the longest drive could reach on an open highway.
 function spotsWithin(origin, longestKm, half) {
+  const targets = new Set(settings.targets)
   const spots = new Map()
   const withinReach = new Map()
   for (const item of plan.shown) {
@@ -432,8 +470,9 @@ function spotsWithin(origin, longestKm, half) {
       entry.spot = spot
       Object.assign(entry, evidenceNear(spot, plan.rowsOfBird.get(entry.bird.code)))
       entry.halfDay = halfDayMatch(entry.rows, half)
-      entry.plainValue = birdValue(entry)
-      entry.strength = entry.plainValue / KIND_WEIGHT[entry.kind]
+      entry.target = targets.has(entry.bird.code)
+      entry.strength = birdStrength(entry)
+      entry.plainValue = birdWeight(entry.bird.code, entry.kind, targets) * entry.strength
       entry.notNear = 0
       entry.value = entry.plainValue
       spot.value += entry.value
@@ -532,20 +571,23 @@ function cover(cluster, covered) {
 }
 
 // From a first stop, keep adding the stop that adds most for the minutes it costs (the hop
-// and the stay), while the hop is short and the time in the field allows.
-function buildRoute(anchor, clusters, fieldMinutes) {
+// and the stay), while the hop is short and the time in the field allows. On a trip, a bird
+// the days before have covered counts only for what a stop adds to it.
+function buildRoute(anchor, clusters, fieldMinutes, tripCovered) {
   const stops = [anchor]
   const hops = [{ minutes: 0, exact: true }]
-  const covered = new Map()
+  const covered = new Map(tripCovered)
+  let value = gainOf(anchor, covered)
   cover(anchor, covered)
   let minutes = stopMinutes(anchor)
-  let value = anchor.value
+  // No drive of MAX_HOP_MINUTES goes farther than this, even on an open highway.
+  const hopKm = MAX_HOP_MINUTES * FASTEST_KM_A_MINUTE
   let adding = true
   while (adding) {
     const current = stops[stops.length - 1]
     let best = null
     for (const cluster of clusters) {
-      if (stops.includes(cluster)) {
+      if (stops.includes(cluster) || kilometresApart(doorOf(current), doorOf(cluster)) > hopKm) {
         continue
       }
       const hop = driveTime(current, cluster)
@@ -586,17 +628,110 @@ function startCost(anchor) {
   return FAR_START_COST * Math.min(1, beyondNear / farthestBeyond)
 }
 
-// The best route among those that start at one of the most valuable stops.
-function bestRoute(clusters, fieldMinutes) {
+// The best route among those that start at one of the stops that add most to the birds
+// covered so far. Null when no stop adds anything.
+function bestRoute(clusters, fieldMinutes, tripCovered) {
+  const anchors = clusters.map((cluster) => ({ cluster, gain: gainOf(cluster, tripCovered) }))
+    .filter((item) => item.gain > 0)
+    .sort((first, second) => second.gain - first.gain)
+    .slice(0, ANCHORS_TRIED)
   let best = null
-  for (const anchor of clusters.slice().sort(byValue).slice(0, ANCHORS_TRIED)) {
-    const route = buildRoute(anchor, clusters, fieldMinutes)
+  for (const { cluster: anchor } of anchors) {
+    const route = buildRoute(anchor, clusters, fieldMinutes, tripCovered)
     route.score = route.value * (1 - startCost(anchor))
     if (!best || route.score > best.score) {
       best = route
     }
   }
   return best
+}
+
+// Put a route's stops in the order that drives least, out from the start and back, among the
+// orders whose every hop stays within MAX_HOP_MINUTES and whose time in the field stays within
+// the limit. The order the stops were added in always does, and stays unless another drives
+// less. Every order is tried for up to MOST_ORDERED_STOPS stops; for more, a stretch of the
+// route is turned round wherever that drives less.
+function orderStops(route, fieldMinutes) {
+  const count = route.stops.length
+  if (count < 2) {
+    return
+  }
+  // Minutes between every two places: 0 is the start, 1 to count the stops as added.
+  const places = [plan.origin].concat(route.stops)
+  const minutes = places.map((first) => places.map((second) => {
+    return first === second ? 0 : driveTime(first, second).minutes
+  }))
+  const stays = route.stops.reduce((sum, stop) => sum + stopMinutes(stop), 0)
+  const fits = (order) => {
+    let hops = 0
+    for (let index = 1; index < order.length; index += 1) {
+      const hop = minutes[order[index - 1]][order[index]]
+      if (hop > MAX_HOP_MINUTES) {
+        return false
+      }
+      hops += hop
+    }
+    return stays + hops <= fieldMinutes
+  }
+  const driving = (order) => {
+    let total = minutes[0][order[0]] + minutes[order[order.length - 1]][0]
+    for (let index = 1; index < order.length; index += 1) {
+      total += minutes[order[index - 1]][order[index]]
+    }
+    return total
+  }
+  let best = route.stops.map((stop, index) => index + 1)
+  let bestDriving = driving(best)
+  // Shorter by less than a minute does not count, so that equal orders keep the first.
+  const shorter = (total) => total < bestDriving - 1
+  if (count <= MOST_ORDERED_STOPS) {
+    const order = []
+    const used = new Set()
+    const visit = (last, hops, drive) => {
+      if (order.length === count) {
+        if (shorter(drive + minutes[last][0])) {
+          best = order.slice()
+          bestDriving = drive + minutes[last][0]
+        }
+        return
+      }
+      for (let next = 1; next <= count; next += 1) {
+        const leg = minutes[last][next]
+        const hop = last === 0 ? 0 : leg
+        if (used.has(next) || hop > MAX_HOP_MINUTES || stays + hops + hop > fieldMinutes ||
+          !shorter(drive + leg)) {
+          continue
+        }
+        used.add(next)
+        order.push(next)
+        visit(next, hops + hop, drive + leg)
+        order.pop()
+        used.delete(next)
+      }
+    }
+    visit(0, 0, 0)
+  } else {
+    let turned = true
+    while (turned) {
+      turned = false
+      for (let first = 0; first < count - 1; first += 1) {
+        for (let last = first + 1; last < count; last += 1) {
+          const middle = best.slice(first, last + 1).reverse()
+          const candidate = best.slice(0, first).concat(middle, best.slice(last + 1))
+          if (fits(candidate) && shorter(driving(candidate))) {
+            best = candidate
+            bestDriving = driving(candidate)
+            turned = true
+          }
+        }
+      }
+    }
+  }
+  route.stops = best.map((index) => places[index])
+  route.hops = route.stops.map((stop, index) => {
+    return index === 0 ? { minutes: 0, exact: true } : driveTime(route.stops[index - 1], stop)
+  })
+  route.minutes = stays + route.hops.reduce((sum, hop) => sum + hop.minutes, 0)
 }
 
 // Up to three routes that share no stop, on the best times known.
@@ -606,12 +741,54 @@ function draftOptions(clusters) {
   weighByDistance(clusters)
   let remaining = reachable(clusters)
   while (options.length < ROUTE_OPTIONS && remaining.length) {
-    const route = bestRoute(remaining, fieldMinutes)
+    const route = bestRoute(remaining, fieldMinutes, new Map())
+    if (!route) {
+      break
+    }
+    orderStops(route, fieldMinutes)
     options.push(route)
     const used = route.stops
     remaining = remaining.filter((cluster) => !used.includes(cluster))
   }
   return options
+}
+
+// A trip: day after day, the best route for the birds no day before it covers, among the
+// stops no day before it visits. Each day grows from one stop by short hops, so its stops lie
+// close together. Fewer days when no stop left adds a bird.
+function draftTrip(clusters, days) {
+  const fieldMinutes = settings.fieldHours * 60
+  const trip = []
+  weighByDistance(clusters)
+  let remaining = reachable(clusters)
+  let covered = new Map()
+  while (trip.length < days && remaining.length) {
+    const route = bestRoute(remaining, fieldMinutes, covered)
+    if (!route) {
+      break
+    }
+    orderStops(route, fieldMinutes)
+    trip.push(route)
+    covered = route.covered
+    const used = route.stops
+    remaining = remaining.filter((cluster) => !used.includes(cluster))
+  }
+  return trip
+}
+
+function draftPlan(clusters, trip) {
+  return trip ? draftTrip(clusters, settings.tripDays) : draftOptions(clusters)
+}
+
+// The birds at the stops within the longest drive, by code.
+function birdsWithinReach(clusters) {
+  const birds = new Set()
+  for (const cluster of reachable(clusters)) {
+    for (const code of cluster.birds.keys()) {
+      birds.add(code)
+    }
+  }
+  return birds
 }
 
 function say(text) {
@@ -633,22 +810,25 @@ function signatureOf(options) {
   return `${pointKey(plan.origin || { lat: 0, lng: 0 })}#${parts.join(";")}`
 }
 
-// Put routes on the page, unless the same routes with the same times are there already.
-function showOptions(options, fitMap, message) {
+// Put routes on the page (on a trip, one a day), unless the same routes with the same times
+// and targets are there already.
+function showOptions(options, fitMap, message, trip) {
   say(message)
-  const signature = signatureOf(options)
+  const kind = trip ? "trip" : "routes"
+  const signature = `${kind}|${settings.targets.join(",")}|${signatureOf(options)}`
   if (signature === plan.signature) {
     return
   }
   plan.signature = signature
   plan.options = options
+  plan.trip = trip
   if (plan.chosen >= options.length) {
     plan.chosen = 0
   }
-  drawPlan(fitMap)
+  drawPlan(fitMap ? "plan" : null)
 }
 
-function closingMessage(options) {
+function closingMessage(options, trip) {
   if (loading && options.length) {
     return "Reports are still being read: these routes may change."
   }
@@ -662,7 +842,12 @@ function closingMessage(options) {
   }
   if (!options.length) {
     message += `No hotspot with a wanted bird within ${minutesText(settings.driveMinutes)} ` +
-      "of the start. Try a longer drive, more days or more kinds of birds."
+      "of the start. Try a longer drive, more days of reports or more kinds of birds."
+  } else if (trip && options.length < settings.tripDays) {
+    const free = settings.tripDays - options.length
+    const days = options.length === 1 ? "1 day" : `${options.length} days`
+    message += `Every bird within reach fits in ${days}, so ` +
+      `${free === 1 ? "the last day is" : `the last ${free} days are`} free.`
   }
   return message.trim()
 }
@@ -675,10 +860,12 @@ async function recommend(fitMap) {
   planRun += 1
   const run = planRun
   const start = settings.start
+  const trip = settings.tripDays > 1
   if (!start) {
     plan.origin = null
+    plan.reachable = new Set()
     showOptions([], false, "Set a start first: a town from the list, latitude and " +
-      "longitude, or a point picked on the map.")
+      "longitude, or a point picked on the map.", trip)
     return
   }
   plan.origin = roundedStart(start)
@@ -714,7 +901,8 @@ async function recommend(fitMap) {
     return
   }
   learnFromStart(clusters)
-  let options = draftOptions(clusters)
+  let options = draftPlan(clusters, trip)
+  plan.reachable = birdsWithinReach(clusters)
   const checkLegs = askService && !loading && !problem
   for (let round = 0; checkLegs && !problem && round < CHECK_ROUNDS; round += 1) {
     const unsure = options.filter((route) => {
@@ -723,7 +911,7 @@ async function recommend(fitMap) {
     if (!unsure.length) {
       break
     }
-    showOptions(options, fitMap, "Checking the drives between stops…")
+    showOptions(options, fitMap, "Checking the drives between stops…", trip)
     try {
       await Promise.all(unsure.map(askLegs))
     } catch (error) {
@@ -733,14 +921,15 @@ async function recommend(fitMap) {
       return
     }
     learnFromStart(clusters)
-    options = draftOptions(clusters)
+    options = draftPlan(clusters, trip)
+    plan.reachable = birdsWithinReach(clusters)
   }
   if (problem && askService) {
     serviceProblem = problem
     serviceRestsUntil = Date.now() + SERVICE_REST_MS
     plan.byService = false
   }
-  showOptions(options, fitMap, closingMessage(options))
+  showOptions(options, fitMap, closingMessage(options, trip), trip)
 }
 
 // ---------------------------------------------------------------- drawing
@@ -762,10 +951,12 @@ function drawStart() {
   })
 }
 
-function drawPlan(fitMap) {
+// Draw the plan and list it. fit "plan" fits the map to the whole plan (on a trip, every day),
+// "chosen" to the chosen route or day alone.
+function drawPlan(fit) {
   const route = plan.options[plan.chosen]
-  if (route && fitMap) {
-    fitToRoute(route)
+  if (route && fit) {
+    fitToRoutes(fit === "plan" && plan.trip ? plan.options : [route])
   }
   drawRoute()
   byId("clearRoute").hidden = !settings.planOn
@@ -773,81 +964,149 @@ function drawPlan(fitMap) {
   listPlan()
 }
 
-// Read rain, wind and tide at the chosen route's stops, for the chosen day, and list the
-// route again when they have come.
+// The day a route is for: on a trip, the first day and then one day more for each day before
+// it; otherwise the day chosen.
+function dayOfRoute(index) {
+  if (!plan.trip) {
+    return planDay()
+  }
+  const date = dateOfStamp(planDay())
+  date.setDate(date.getDate() + index)
+  return dayStamp(date)
+}
+
+// Read rain, wind and tide at the chosen route's stops, for its day, and list the route again
+// when they have come.
 async function checkStops() {
   const route = plan.options[plan.chosen]
-  if (!route) {
+  const day = dayOfRoute(plan.chosen)
+  if (!route || !conditionsReach(day)) {
     return
   }
-  const asked = await askConditions(route.stops.map(doorOf), planDay())
+  const asked = await askConditions(route.stops.map(doorOf), day)
   if (asked) {
     listPlan()
   }
 }
 
 // The chosen route on the map: a dashed line from the start through the stops and a numbered
-// blue circle on each stop. Drawn again after each zoom, to keep the circles' least size.
+// blue circle on each stop. On a trip, the other days' stops are fainter circles marked with
+// their day. Drawn again after each zoom, to keep the circles' least size.
 function drawRoute() {
   routeLayer.clearLayers()
   const route = plan.options[plan.chosen]
-  if (route) {
-    const start = settings.start
-    const path = [[start.lat, start.lng]].concat(route.stops.map((stop) => [stop.lat, stop.lng]))
-    const line = L.polyline(path, {
+  if (!route) {
+    return
+  }
+  const zoomScale = 2 ** (map.getZoom() + 8)
+  const radiusOf = (stop) => {
+    const metresAPixel = EARTH_ROUND_METRES * Math.cos(stop.lat * Math.PI / 180) / zoomScale
+    return Math.max(stop.radiusKm * 1000, LEAST_CIRCLE_PIXELS * metresAPixel)
+  }
+  const start = settings.start
+  const path = [[start.lat, start.lng]].concat(route.stops.map((stop) => [stop.lat, stop.lng]))
+  const line = L.polyline(path, {
+    renderer: pinRenderer,
+    color: ROUTE_BLUE,
+    weight: 2.5,
+    opacity: 0.85,
+    dashArray: "7 7",
+    interactive: false,
+  }).addTo(routeLayer)
+  line.bringToBack()
+  route.stops.forEach((stop, index) => {
+    const circle = L.circle([stop.lat, stop.lng], {
       renderer: pinRenderer,
+      radius: radiusOf(stop),
       color: ROUTE_BLUE,
       weight: 2.5,
-      opacity: 0.85,
-      dashArray: "7 7",
+      fillColor: ROUTE_BLUE,
+      fillOpacity: 0.22,
       interactive: false,
     }).addTo(routeLayer)
-    line.bringToBack()
-    const zoomScale = 2 ** (map.getZoom() + 8)
-    route.stops.forEach((stop, index) => {
-      const metresAPixel = EARTH_ROUND_METRES * Math.cos(stop.lat * Math.PI / 180) / zoomScale
+    circle.bringToBack()
+    const label = { permanent: true, direction: "center", className: "stop-number" }
+    circle.bindTooltip(String(index + 1), label)
+  })
+  if (!plan.trip) {
+    return
+  }
+  // Drawn last and sent to the back, so that they stay under the chosen day.
+  plan.options.forEach((day, dayIndex) => {
+    if (dayIndex === plan.chosen) {
+      return
+    }
+    for (const stop of day.stops) {
       const circle = L.circle([stop.lat, stop.lng], {
         renderer: pinRenderer,
-        radius: Math.max(stop.radiusKm * 1000, LEAST_CIRCLE_PIXELS * metresAPixel),
+        radius: radiusOf(stop),
         color: ROUTE_BLUE,
-        weight: 2.5,
+        weight: 1.5,
+        opacity: 0.6,
         fillColor: ROUTE_BLUE,
-        fillOpacity: 0.22,
+        fillOpacity: 0.07,
         interactive: false,
       }).addTo(routeLayer)
       circle.bringToBack()
-      const label = { permanent: true, direction: "center", className: "stop-number" }
-      circle.bindTooltip(String(index + 1), label)
-    })
-  }
+      const label = { permanent: true, direction: "center", className: "day-number" }
+      circle.bindTooltip(`D${dayIndex + 1}`, label)
+    }
+  })
 }
 
 function stopBounds(stop) {
   return L.latLng(stop.lat, stop.lng).toBounds(2000 * stop.radiusKm)
 }
 
-function fitToRoute(route) {
+function fitToRoutes(routes) {
   const bounds = L.latLngBounds([[settings.start.lat, settings.start.lng]])
-  for (const stop of route.stops) {
-    bounds.extend(stopBounds(stop))
+  for (const route of routes) {
+    for (const stop of route.stops) {
+      bounds.extend(stopBounds(stop))
+    }
   }
   map.fitBounds(bounds.pad(0.1), fitPadding())
 }
 
-function countsText(route) {
+// The birds at the stops of the days before a day of the trip, by code, each with the first
+// day that has it.
+function earlierBirds(dayIndex) {
+  const earlier = new Map()
+  plan.options.slice(0, dayIndex).forEach((route, index) => {
+    for (const stop of route.stops) {
+      for (const code of stop.birds.keys()) {
+        if (!earlier.has(code)) {
+          earlier.set(code, index + 1)
+        }
+      }
+    }
+  })
+  return earlier
+}
+
+// The birds of some routes, each counted once, leaving out those in earlier: targets, then
+// each kind.
+function countsText(routes, earlier) {
   const counts = { lifer: 0, added: 0, rarity: 0 }
+  let targets = 0
   let notNear = 0
-  const seen = new Set()
-  for (const stop of route.stops) {
-    for (const [code, entry] of stop.birds) {
-      if (!seen.has(code)) {
-        seen.add(code)
-        counts[entry.kind] += 1
-        notNear += entry.notNear === 1 ? 1 : 0
+  const seen = new Set(earlier ? earlier.keys() : [])
+  for (const route of routes) {
+    for (const stop of route.stops) {
+      for (const [code, entry] of stop.birds) {
+        if (!seen.has(code)) {
+          seen.add(code)
+          counts[entry.kind] += 1
+          targets += entry.target ? 1 : 0
+          notNear += entry.notNear === 1 ? 1 : 0
+        }
       }
     }
   }
   const parts = []
+  if (targets) {
+    parts.push(targets === 1 ? "1 target" : `${targets} targets`)
+  }
   if (counts.lifer) {
     parts.push(counts.lifer === 1 ? "1 lifer" : `${counts.lifer} lifers`)
   }
@@ -863,26 +1122,124 @@ function countsText(route) {
   return parts.join(", ")
 }
 
+// Minutes at the wheel on a route: out from the start, between the stops, and back.
+function drivingOf(route) {
+  const places = legPlaces(route)
+  let minutes = 0
+  for (let index = 1; index < places.length; index += 1) {
+    minutes += driveTime(places[index - 1], places[index]).minutes
+  }
+  return minutes
+}
+
+// How the targets fare on some routes: how many they cover and, of the others, which no stop
+// within reach has and which found no room.
+function targetsText(routes) {
+  const covered = new Set()
+  for (const route of routes) {
+    for (const stop of route.stops) {
+      for (const code of stop.birds.keys()) {
+        covered.add(code)
+      }
+    }
+  }
+  const missed = settings.targets.filter((code) => !covered.has(code))
+  const planned = settings.targets.length - missed.length
+  const where = plan.trip ? "planned" : "on this route"
+  const parts = [`Targets: ${planned} of ${settings.targets.length} ${where}.`]
+  const away = missed.filter((code) => !plan.reachable.has(code))
+  const unfit = missed.filter((code) => plan.reachable.has(code))
+  if (away.length) {
+    parts.push(`Not within reach: ${namesText(away)}.`)
+  }
+  if (unfit.length) {
+    parts.push(`${plan.trip ? "No room for" : "Not on it"}: ${namesText(unfit)}.`)
+  }
+  return parts.join(" ")
+}
+
+// A trip in a few lines: its days, stops and birds, its driving, and its targets.
+function tripSummary() {
+  const routes = plan.options
+  const box = element("div", "trip-summary")
+  const stops = routes.reduce((sum, route) => sum + route.stops.length, 0)
+  const species = new Set()
+  for (const route of routes) {
+    for (const stop of route.stops) {
+      for (const code of stop.birds.keys()) {
+        species.add(code)
+      }
+    }
+  }
+  const days = routes.length === 1 ? "1 day" : `${routes.length} days`
+  const stopWords = stops === 1 ? "1 stop" : `${stops} stops`
+  box.append(element("strong", "", `${days}, ${stopWords}, ${species.size} species`))
+  box.append(element("span", "", `${countsText(routes)}.`))
+  const driving = routes.reduce((sum, route) => sum + drivingOf(route), 0)
+  box.append(element("span", "", `Driving: ${minutesText(driving)} in all.`))
+  if (settings.targets.length) {
+    box.append(element("span", "", targetsText(routes)))
+  }
+  return box
+}
+
+// What the chosen route says about rain, wind and tide on its day.
+function conditionsNote(day) {
+  if (conditionsReach(day)) {
+    return `${conditionsHeading(day, settings.halfDay)}:`
+  }
+  const date = WEEKDAY_FORMAT.format(dateOfStamp(day))
+  return `No rain, wind or tide yet for ${date}: they are read up to ` +
+    `${CONDITIONS_DAYS_AHEAD} days ahead.`
+}
+
 function listPlan() {
   const list = byId("routeList")
   list.replaceChildren()
+  if (plan.trip && plan.options.length) {
+    list.append(tripSummary())
+  }
   plan.options.forEach((route, optionIndex) => {
     const chosen = optionIndex === plan.chosen
+    const day = dayOfRoute(optionIndex)
     const box = element("div", chosen ? "option chosen" : "option")
     const head = element("button", "option-head")
     head.type = "button"
     head.setAttribute("aria-expanded", String(chosen))
     const stops = route.stops.length === 1 ? "1 stop" : `${route.stops.length} stops`
-    head.append(element("strong", "", `Route ${optionIndex + 1}`))
-    head.append(element("span", "hint", `${stops} · ${countsText(route)}`))
+    const title = plan.trip ? `Day ${optionIndex + 1}` : `Route ${optionIndex + 1}`
+    const when = plan.trip ? `${WEEKDAY_FORMAT.format(dateOfStamp(day))} · ` : ""
+    // A later day of a trip counts the birds it adds; those an earlier day has, apart.
+    const earlier = plan.trip ? earlierBirds(optionIndex) : new Map()
+    let birds = countsText([route])
+    if (earlier.size) {
+      const fresh = countsText([route], earlier)
+      const again = new Set()
+      for (const stop of route.stops) {
+        for (const code of stop.birds.keys()) {
+          if (earlier.has(code)) {
+            again.add(code)
+          }
+        }
+      }
+      birds = fresh ? `new: ${fresh}` : "no new species"
+      if (again.size) {
+        birds += ` · ${again.size} also on earlier days`
+      }
+    }
+    head.append(element("strong", "", title))
+    head.append(element("span", "hint", `${when}${stops} · ${birds}`))
     head.addEventListener("click", () => {
       plan.chosen = optionIndex
-      drawPlan(true)
+      drawPlan("chosen")
     })
     box.append(head)
     if (chosen) {
-      box.append(element("p", "note", `${conditionsHeading(planDay(), settings.halfDay)}:`))
-      box.append(stopsList(route))
+      if (!plan.trip && settings.targets.length) {
+        box.append(element("p", "note", targetsText([route])))
+      }
+      box.append(element("p", "note", conditionsNote(day)))
+      box.append(stopsList(route, day, earlier))
       const back = driveTime(route.stops[route.stops.length - 1], plan.origin)
       const foot = `In the field ${minutesText(route.minutes)}, stops and hops together. ` +
         `Back to the start: ${driveText(back)}.`
@@ -892,7 +1249,9 @@ function listPlan() {
   })
 }
 
-function stopsList(route) {
+// A route's stops, each with its drive, its stay, its rain, wind and tide, and its birds: on a
+// trip, those new to it first, and those an earlier day has marked with that day.
+function stopsList(route, day, earlier) {
   const list = element("ol", "stops")
   route.stops.forEach((stop, index) => {
     const item = element("li", "stop")
@@ -910,15 +1269,19 @@ function stopsList(route) {
       map.fitBounds(stopBounds(stop).pad(0.15), fitPadding())
     })
     item.append(head)
-    const conditions = conditionsBlock(doorOf(stop), planDay(), settings.halfDay)
+    const conditions = conditionsReach(day) ?
+      conditionsBlock(doorOf(stop), day, settings.halfDay) : null
     if (conditions) {
       item.append(conditions)
     }
     const entries = Array.from(stop.birds.values())
-    entries.sort((first, second) => second.value - first.value)
+    entries.sort((first, second) => {
+      const again = earlier.has(first.bird.code) - earlier.has(second.bird.code)
+      return again || second.value - first.value
+    })
     const birds = element("ul", "stop-birds")
     for (const entry of entries.slice(0, BIRDS_LISTED)) {
-      birds.append(birdLine(entry))
+      birds.append(birdLine(entry, earlier.get(entry.bird.code)))
     }
     if (entries.length > BIRDS_LISTED) {
       birds.append(element("li", "hint", `and ${entries.length - BIRDS_LISTED} more species`))
@@ -929,12 +1292,16 @@ function stopsList(route) {
   return list
 }
 
-function birdLine(entry) {
+function birdLine(entry, earlierDay) {
   const line = element("li")
   const glyph = element("span", "glyph")
   glyph.innerHTML = pinSvg(entry.kind, { size: 14 })
   const words = element("span")
-  words.append(element("strong", "", entry.bird.name), ` at ${entry.spot.name}`)
+  words.append(element("strong", "", entry.bird.name))
+  if (entry.target) {
+    words.append(element("span", "tag", "target"))
+  }
+  words.append(` at ${entry.spot.name}`)
   const details = []
   if (entry.latest.count) {
     details.push(`× ${entry.latest.count}`)
@@ -949,9 +1316,169 @@ function birdLine(entry) {
   if (entry.notNear === 1) {
     details.push(`none within ${NEAR_MINUTES} min of the start`)
   }
+  if (earlierDay) {
+    details.push(`also day ${earlierDay}`)
+  }
   words.append(element("span", "hint", ` ${details.join(" · ")}`))
   line.append(glyph, words)
   return line
+}
+
+// ---------------------------------------------------------------- target species
+
+// The species a route could go for, by code, each with its kind and its hotspots: those
+// reported at a public hotspot within reach of the start (as far as the longest drive could go
+// on an open highway), or anywhere on the map while no start is set.
+function targetCandidates() {
+  const origin = settings.start ? roundedStart(settings.start) : null
+  const longestKm = settings.driveMinutes * FASTEST_KM_A_MINUTE
+  const birds = new Map()
+  for (const item of plan.shown) {
+    const row = item.row
+    if (row.personal || !row.locId || (origin && kilometresApart(origin, row) > longestKm)) {
+      continue
+    }
+    if (!birds.has(item.bird.code)) {
+      birds.set(item.bird.code, { bird: item.bird, kind: item.kind, places: new Set() })
+    }
+    birds.get(item.bird.code).places.add(row.locId)
+  }
+  return birds
+}
+
+function birdName(code) {
+  const taxon = taxa.get(code)
+  return plan.names.get(code) || (taxon ? taxon.name : code)
+}
+
+function namesText(codes) {
+  const names = codes.slice(0, NAMES_LISTED).map(birdName)
+  if (codes.length > NAMES_LISTED) {
+    names.push(`and ${codes.length - NAMES_LISTED} more`)
+  }
+  return names.join(", ")
+}
+
+// The species to tick, by kind and name, and under them the targets chosen that are not within
+// reach. The list is built again only when its species or their hotspots change, so that a
+// tick keeps its place.
+function drawTargets() {
+  const candidates = targetCandidates()
+  showTargetsSummary(candidates)
+  const away = settings.targets.filter((code) => !candidates.has(code))
+  const parts = Array.from(candidates.values(), (entry) => {
+    return `${entry.bird.code}:${entry.places.size}`
+  })
+  const signature = `${parts.sort().join(",")}|${away.join(",")}|${Boolean(settings.start)}`
+  if (signature === targetsSignature) {
+    return
+  }
+  targetsSignature = signature
+  const list = byId("targetList")
+  const scrolled = list.scrollTop
+  list.replaceChildren()
+  for (const kind of Object.keys(KINDS)) {
+    const entries = Array.from(candidates.values()).filter((entry) => entry.kind === kind)
+    if (!entries.length) {
+      continue
+    }
+    entries.sort((first, second) => first.bird.name.localeCompare(second.bird.name))
+    const heading = element("div", "group")
+    const glyph = element("span", "glyph")
+    glyph.innerHTML = pinSvg(kind, { size: 12 })
+    heading.append(glyph, `${KINDS[kind].title} (${entries.length})`)
+    list.append(heading)
+    for (const entry of entries) {
+      const hotspots = entry.places.size === 1 ? "1 hotspot" : `${entry.places.size} hotspots`
+      list.append(targetLine(entry.bird.code, entry.bird.name, hotspots))
+    }
+  }
+  if (away.length) {
+    list.append(element("div", "group", `Chosen, not within reach (${away.length})`))
+    for (const code of away) {
+      list.append(targetLine(code, birdName(code), ""))
+    }
+  }
+  if (!list.childElementCount) {
+    const empty = settings.start ? "No species reported at a hotspot within reach of the start." :
+      "No species reported at a hotspot yet."
+    list.append(element("div", "empty", empty))
+  }
+  list.scrollTop = scrolled
+}
+
+function targetLine(code, name, hint) {
+  const line = element("label", "target")
+  const box = element("input")
+  box.type = "checkbox"
+  box.value = code
+  box.checked = settings.targets.includes(code)
+  box.addEventListener("change", () => tickTarget(code, box.checked))
+  line.append(box, element("span", "name", name), element("span", "hint", hint))
+  return line
+}
+
+// The tick before a species in the list on the left, which makes it a target as the tick in
+// the route panel does: any species on show, within reach of the start or not.
+function addListTick(line, entry) {
+  const code = entry.bird.code
+  const box = element("input", "pick")
+  box.type = "checkbox"
+  box.value = code
+  box.checked = settings.targets.includes(code)
+  box.title = "A target for the route panel"
+  box.setAttribute("aria-label", `${entry.bird.name}: a target for the route panel`)
+  box.addEventListener("change", () => tickTarget(code, box.checked))
+  line.prepend(box)
+}
+
+function tickTarget(code, ticked) {
+  const targets = settings.targets.filter((other) => other !== code)
+  if (ticked) {
+    targets.push(code)
+  }
+  setTargets(targets)
+}
+
+// Over the list on the left: the targets by name, with a button to plan around them and one
+// to clear them, or how to choose some.
+function showListTargets() {
+  const count = settings.targets.length
+  const text = count ? `${count === 1 ? "1 target" : `${count} targets`}: ` +
+    `${namesText(settings.targets)}.` : "Tick species to plan a route or a trip around them."
+  byId("listTargetsText").textContent = text
+  byId("listTargetsButtons").hidden = !count
+}
+
+function showTargetsSummary(candidates) {
+  const chosen = settings.targets.length
+  const away = settings.targets.filter((code) => !candidates.has(code)).length
+  let text = "none: every bird counts"
+  if (chosen && chosen === candidates.size && !away) {
+    text = `all ${chosen}`
+  } else if (chosen) {
+    text = away ? `${chosen} chosen, ${away} not within reach` : `${chosen} chosen`
+  }
+  byId("targetsSummary").textContent = text
+}
+
+// Keep the targets chosen, tick their boxes in both lists, and plan again once the ticking
+// pauses.
+function setTargets(codes) {
+  settings.targets = codes
+  saveSettings()
+  const chosen = new Set(codes)
+  for (const box of document.querySelectorAll("#targetList input, #speciesList input.pick")) {
+    box.checked = chosen.has(box.value)
+  }
+  drawTargets()
+  showListTargets()
+  clearTimeout(replanTimer)
+  replanTimer = setTimeout(() => {
+    if (settings.planOn) {
+      recommend(false)
+    }
+  }, TARGETS_REPLAN_MS)
 }
 
 // ---------------------------------------------------------------- controls
@@ -964,9 +1491,15 @@ function setStart(start, replan) {
   }
   saveSettings()
   drawStart()
+  drawTargets()
   if (replan && settings.planOn) {
     recommend(false)
   }
+}
+
+function showPlanButton() {
+  const days = settings.tripDays
+  byId("planRoute").textContent = days > 1 ? `Plan ${days} days` : "Recommend routes"
 }
 
 function readStartText() {
@@ -981,6 +1514,16 @@ function readStartText() {
   byId("routeStatus").textContent = "Start not recognised: choose a town from the list, " +
     "type latitude, longitude, or pick a point on the map."
   return false
+}
+
+// Plan from the start in its field, and plan again from then on as things change.
+function planNow() {
+  if (readStartText()) {
+    clearTimeout(replanTimer)
+    settings.planOn = true
+    saveSettings()
+    recommend(true)
+  }
 }
 
 function showDriveNote() {
@@ -1025,11 +1568,49 @@ function wirePlanner() {
     select.addEventListener("change", () => {
       settings[name] = Number(select.value)
       saveSettings()
+      drawTargets()
       if (settings.planOn) {
         recommend(false)
       }
     })
   }
+  const tripDays = byId("tripDays")
+  tripDays.value = String(settings.tripDays)
+  showPlanButton()
+  tripDays.addEventListener("change", () => {
+    settings.tripDays = Number(tripDays.value)
+    saveSettings()
+    showPlanButton()
+    if (settings.planOn) {
+      recommend(true)
+    }
+  })
+  byId("selectAllTargets").addEventListener("click", () => {
+    const codes = new Set(settings.targets)
+    for (const code of targetCandidates().keys()) {
+      codes.add(code)
+    }
+    setTargets(Array.from(codes))
+  })
+  byId("clearTargets").addEventListener("click", () => {
+    setTargets([])
+  })
+  listLineListeners.push(addListTick)
+  // From the list on the left: open the route panel, bring it into view where it is not
+  // over the map (on a narrow screen), and plan.
+  byId("planTargets").addEventListener("click", () => {
+    byId("plannerBox").open = true
+    if (getComputedStyle(byId("planner")).position === "static") {
+      byId("planner").scrollIntoView({ block: "start" })
+    }
+    planNow()
+    if (!settings.start) {
+      byId("startText").focus()
+    }
+  })
+  byId("clearListTargets").addEventListener("click", () => {
+    setTargets([])
+  })
   for (const button of byId("halfDay").querySelectorAll("button")) {
     button.setAttribute("aria-checked", String(button.dataset.half === settings.halfDay))
     button.addEventListener("click", () => {
@@ -1064,13 +1645,7 @@ function wirePlanner() {
       recommend(false)
     }
   })
-  byId("planRoute").addEventListener("click", () => {
-    if (readStartText()) {
-      settings.planOn = true
-      saveSettings()
-      recommend(true)
-    }
-  })
+  byId("planRoute").addEventListener("click", planNow)
   byId("clearRoute").addEventListener("click", () => {
     settings.planOn = false
     saveSettings()
@@ -1083,11 +1658,18 @@ function wirePlanner() {
   renderListeners.push((shown, rowsOfBird) => {
     plan.shown = shown
     plan.rowsOfBird = rowsOfBird
+    for (const item of shown) {
+      plan.names.set(item.bird.code, item.bird.name)
+    }
+    drawTargets()
+    showListTargets()
     if (settings.planOn) {
       recommend(false)
     }
   })
   drawStart()
+  drawTargets()
+  showListTargets()
   byId("clearRoute").hidden = !settings.planOn
 }
 

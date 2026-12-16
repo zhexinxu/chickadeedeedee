@@ -109,6 +109,9 @@ let nearHomeKept = { key: "", birds: new Map() }
 const renderListeners = []
 // Called with a popup's box and its place, to add to the popup (conditions.js adds its check).
 const popupListeners = []
+// Called with a species' line in the list and its entry, to add to the line (the route panel
+// adds a tick that makes the species a target).
+const listLineListeners = []
 
 // ---------------------------------------------------------------- small helpers
 
@@ -1152,7 +1155,7 @@ function drawList(shown, leftOut) {
       if (wantedText && !normalise(entry.bird.name).includes(wantedText)) {
         continue
       }
-      list.append(birdButton(entry))
+      list.append(speciesLine(entry))
     }
   }
   if (!birds.size && !loading) {
@@ -1172,6 +1175,16 @@ function drawList(shown, leftOut) {
       list.append(line)
     }
   }
+}
+
+// A species' line in the list: its button, and what the listeners add to it.
+function speciesLine(entry) {
+  const line = element("div", "bird-line")
+  line.append(birdButton(entry))
+  for (const listener of listLineListeners) {
+    listener(line, entry)
+  }
+  return line
 }
 
 function birdButton(entry) {

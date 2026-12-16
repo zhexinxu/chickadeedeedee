@@ -14,6 +14,9 @@ const MORNING_FROM_HOUR = 6
 const AFTERNOON_FROM_HOUR = 12
 const HALF_DAY_HOURS = 6
 const DAYS_OFFERED = 7
+// The server reads rain, wind and tide for days up to this many days ahead (its DAYS_AHEAD).
+// A trip's later days can lie beyond.
+const CONDITIONS_DAYS_AHEAD = 8
 const CONDITIONS_KEPT_MS = 30 * 60 * 1000
 const FAILED_KEPT_MS = 60 * 1000
 const MOST_PLACES_ASKED = 12
@@ -89,6 +92,13 @@ function daysOffered() {
 function planDay() {
   const stamps = daysOffered().map((day) => day.stamp)
   return stamps.includes(settings.planDay) ? settings.planDay : stamps[0]
+}
+
+// Whether rain, wind and tide can be read for a day (see CONDITIONS_DAYS_AHEAD).
+function conditionsReach(day) {
+  const today = dateOfStamp(dayStamp(new Date()))
+  const ahead = Math.round((dateOfStamp(day) - today) / (24 * HOUR_MS))
+  return ahead <= CONDITIONS_DAYS_AHEAD
 }
 
 function halfDayFrom(half) {
