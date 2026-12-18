@@ -1,7 +1,7 @@
 # chickadeedeedee
 
-A map of the birds you still need in New England and Colorado. It runs on your own computer and
-shows recent eBird reports of:
+A map of the birds you still need in New England and Colorado. It runs on your own computer,
+can be opened on your phone in the field, and shows recent eBird reports of:
 
 - **Lifers**: species not on your life list.
 - **Added species**: species you choose to follow even though you have seen them.
@@ -28,6 +28,43 @@ It needs Python 3 (tested with 3.10) and nothing beyond the standard library.
 
 `python3 -I -B server.py --port 8767` uses another port. The browser keeps a separate life
 list and separate settings for each port.
+
+## On your phone
+
+The page can be opened on your phone, in the field, while the program runs on this computer.
+It goes through Tailscale, a private network of your own devices: nothing is opened to the
+internet, and only devices signed in to your Tailscale account can reach the page.
+
+1. Install Tailscale on this computer (<https://tailscale.com/download>) and on the phone
+   (from its app store), and sign in to the same account on both.
+2. Turning on HTTPS for your Tailscale network, which the next step asks for the first time,
+   publishes this computer's Tailscale name in public certificate logs. If the name says who
+   you are (a computer named after you), rename the computer in Tailscale's admin console
+   first.
+3. On this computer, pass the page on to your other devices:
+
+   ```bash
+   tailscale serve --bg 8766
+   ```
+
+   It prints the page's address, such as `https://mac.example.ts.net`. If the shell does not
+   know `tailscale`, use `/Applications/Tailscale.app/Contents/MacOS/Tailscale` in its place.
+   `tailscale serve reset` stops it.
+4. Start the program with that name, and keep the computer awake while it runs:
+
+   ```bash
+   caffeinate -i python3 -I -B server.py --host-name mac.example.ts.net
+   ```
+
+   Closing a MacBook's lid puts it to sleep all the same, and the phone then gets nothing:
+   leave the computer open, plugged in and online.
+5. On the phone, with Tailscale on, open the address. Type or load your life list under
+   Birds, as on this computer: it stays in the phone's browser.
+
+On a phone the map fills the screen. The bar at the bottom opens Birds (the species, your
+lists and the settings) or Route (the route panel) over the map's lower part, and Map closes
+them. Reload reads eBird again and leaves the map where it is. The program keeps eBird's
+answers for 15 to 30 minutes, so reading again sooner brings nothing newer.
 
 ## Your lists
 
@@ -81,8 +118,10 @@ If you keep your life list as a file in this folder, name it `life_list` with an
 
 ## The route panel
 
-- **Start**: a town from the list, a latitude and longitude, or a point picked on the map. No
-  address service is asked.
+- **Start**: a town from the list, a latitude and longitude, a point picked on the map, or
+  **My location**: where the device is, which the browser tells the page once you allow it,
+  on a page opened as https (on the phone) or as localhost. It is kept in the browser like
+  a start typed in. No address service is asked.
 - **Drive up to**: one way, from the start to any stop. Each further stop of a route is
   within 30 minutes of the one before.
 - **Time in the field**: the stays at the stops and the drives between them, on each day. The
@@ -125,9 +164,12 @@ If you keep your life list as a file in this folder, name it `life_list` with an
 | National Weather Service (`api.weather.gov`) | Each stop's position, rounded to about a kilometre. Never the start. |
 | NOAA tide predictions (`api.tidesandcurrents.noaa.gov`) | The number of the nearest tide station and the day. |
 | OpenStreetMap tiles and cdnjs | Your browser loads the map tiles and the Leaflet library from them. |
+| Tailscale (only for the phone) | Your devices' names and network addresses, to connect them. The page and its data go between the phone and this computer encrypted end to end, which Tailscale cannot read. |
 
-The program listens on this computer only (127.0.0.1). It removes every observer's name from
-eBird's answers and replaces the names of personal locations before anything reaches the page.
+The program listens on this computer only (127.0.0.1). It answers a page opened as localhost,
+or under the name given with `--host-name`, which `tailscale serve` passes on from your
+phone. It removes every observer's name from eBird's answers and replaces the names of
+personal locations before anything reaches the page.
 
 ## What stays on this computer
 
@@ -146,9 +188,10 @@ Git ignores all of these:
 
 - New England and Colorado only: the seven states, a fixed list of towns, and United States
   forecasts and tides (Colorado has none).
-- Times are read as this computer's own. On a computer set to Eastern time, Colorado's reports
-  look two hours older than they are, so the 1-day view can miss some, and the route panel's
-  "today" is this computer's day.
+- Times are read as the device's own, where the page is open. On a computer set to Eastern
+  time, Colorado's reports look two hours older than they are, so the 1-day view can miss
+  some, and the route panel's "today" is that computer's day. A phone in Colorado reads them
+  right.
 - eBird limits how often a key may ask. A full load asks for one list per needed species per
   state, so the program paces itself, slows down when eBird refuses, and keeps answers for 15
   to 30 minutes. Reloading many times within an hour can still leave some species unread for a

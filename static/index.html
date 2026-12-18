@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Needs Map</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="/app.css">
@@ -137,10 +137,11 @@
       <summary>Plan a route</summary>
       <div class="control">
         <label class="label" for="startText">Start</label>
-        <div class="row">
-          <input type="text" id="startText" list="towns" autocomplete="off" spellcheck="false"
-            placeholder="Town, or latitude, longitude">
+        <input type="text" id="startText" list="towns" autocomplete="off" spellcheck="false"
+          placeholder="Town, or latitude, longitude">
+        <div class="row start-buttons">
           <button type="button" class="button quiet" id="pickStart">Pick on map</button>
+          <button type="button" class="button quiet" id="hereStart">My location</button>
         </div>
         <datalist id="towns"></datalist>
       </div>
@@ -231,6 +232,14 @@
     </details>
   </aside>
 </div>
+<!-- On a phone: the map fills the screen, and these open the two panels over its lower part. -->
+<nav id="phoneBar" aria-label="Views">
+  <button type="button" data-sheet="" aria-pressed="true">Map</button>
+  <button type="button" data-sheet="panel" aria-pressed="false">Birds <span id="phoneCount"
+    class="count"></span></button>
+  <button type="button" data-sheet="planner" aria-pressed="false">Route</button>
+  <button type="button" id="phoneReload">Reload</button>
+</nav>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="/towns.js"></script>
 <script src="/app.js"></script>

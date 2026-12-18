@@ -829,46 +829,240 @@ a {
   cursor: default;
 }
 
+/* Pick on map and My location, side by side under the start's field. */
+.start-buttons .button {
+  flex: 1;
+}
+
+/* The bar that opens the panels on a phone; a wide screen shows both panels and needs none. */
+#phoneBar {
+  display: none;
+}
+
+/* A phone: the map fills the screen, so that the page itself never scrolls and a finger on
+   the map always moves the map. The panel on the left (Birds) and the route panel (Route)
+   open from the bar at the bottom as sheets over the map's lower part, one at a time, and
+   the map stays in view above them. */
 @media (max-width: 760px) {
-  body {
-    flex-direction: column;
-    height: auto;
+  :root {
+    --bar-height: 54px;
+    --bar-bottom: calc(var(--bar-height) + env(safe-area-inset-bottom));
   }
 
   html,
   body {
-    height: auto;
+    height: 100%;
+    overflow: hidden;
   }
 
-  #panel {
-    flex: none;
-    width: 100%;
-    height: auto;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
+  body {
+    display: block;
   }
 
   #stage {
-    flex: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: var(--bar-bottom);
     height: auto;
-    order: -1;
-    display: flex;
-    flex-direction: column;
   }
 
-  #map {
-    position: relative;
-    inset: auto;
-    height: 70vh;
+  .leaflet-top {
+    top: env(safe-area-inset-top);
+  }
+
+  /* Pick on map closes the sheet; this says what the tap is for. */
+  #map.picking::after {
+    content: "Tap the map where the route starts";
+    position: absolute;
+    top: calc(env(safe-area-inset-top) + 12px);
+    left: 50%;
+    z-index: 1000;
+    transform: translateX(-50%);
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink);
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+    pointer-events: none;
+  }
+
+  .leaflet-left {
+    left: env(safe-area-inset-left);
+  }
+
+  .leaflet-right {
+    right: env(safe-area-inset-right);
+  }
+
+  #panel,
+  #planner {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: var(--bar-bottom);
+    z-index: 1001;
+    width: auto;
+    max-width: none;
+    height: 56vh;
+    height: 56dvh;
+    max-height: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 14px 14px 0 0;
+    background: var(--surface);
+    box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.28);
   }
 
   #planner {
-    position: static;
-    width: 100%;
-    max-width: none;
-    max-height: none;
-    border-radius: 0;
-    box-shadow: none;
-    border-bottom: 1px solid var(--line);
+    padding-left: max(2px, env(safe-area-inset-left));
+    padding-right: max(2px, env(safe-area-inset-right));
+  }
+
+  body:not([data-sheet="panel"]) #panel,
+  body:not([data-sheet="planner"]) #planner {
+    display: none;
+  }
+
+  /* In Birds, the species come first, under the status and the lists; the settings, which
+     change less often in the field, after them. */
+  #panel > header {
+    order: 0;
+  }
+
+  #status {
+    order: 1;
+  }
+
+  #bar {
+    order: 2;
+  }
+
+  #lists {
+    order: 3;
+  }
+
+  .species {
+    order: 4;
+  }
+
+  .controls {
+    order: 5;
+  }
+
+  .legend {
+    order: 6;
+  }
+
+  #panel > footer {
+    order: 7;
+  }
+
+  .lede {
+    display: none;
+  }
+
+  #phoneBar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1002;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    height: var(--bar-bottom);
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  #phoneBar button {
+    border: 0;
+    background: transparent;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  #phoneBar button[aria-pressed="true"] {
+    color: var(--accent);
+    box-shadow: inset 0 3px 0 var(--accent);
+  }
+
+  #phoneBar .count {
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Some reports could not be read: the status at the top of Birds says which. */
+  #phoneBar.problem [data-sheet="panel"] {
+    color: var(--warn-ink);
+  }
+
+  /* Type of 16px or more, so that the phone does not zoom in on a field it is typing in. */
+  input[type="text"],
+  input[type="search"],
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  /* Room for a finger. */
+  .button,
+  .segments button,
+  select,
+  input[type="text"],
+  input[type="search"] {
+    min-height: 42px;
+  }
+
+  .chips label {
+    min-height: 38px;
+    padding: 6px 12px;
+  }
+
+  .check {
+    min-height: 36px;
+  }
+
+  .check input,
+  .target input,
+  .bird-line .pick {
+    width: 20px;
+    height: 20px;
+  }
+
+  summary {
+    padding: 6px 0;
+  }
+
+  .bird {
+    padding: 10px 8px;
+  }
+
+  .target {
+    padding: 8px 4px;
+    font-size: 14px;
+  }
+
+  .stop-head,
+  .option-head {
+    min-height: 44px;
+  }
+
+  .popup-check {
+    padding: 8px 12px;
   }
 }

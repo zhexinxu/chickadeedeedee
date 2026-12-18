@@ -1540,6 +1540,42 @@ function stopPicking() {
   byId("pickStart").textContent = "Pick on map"
 }
 
+// The start where this device is. The browser asks once whether the page may know it, and
+// tells it only on a page opened as https or on this computer. The position stays in this
+// browser, as a start typed in does, and the routing service gets it rounded to about a
+// kilometre, as any start.
+function startHere() {
+  const button = byId("hereStart")
+  const status = byId("routeStatus")
+  if (!navigator.geolocation || !window.isSecureContext) {
+    status.textContent = "The browser gives the page your location only when it is opened " +
+      "as https (through Tailscale on a phone) or as localhost on this computer."
+    return
+  }
+  const done = () => {
+    button.disabled = false
+    button.textContent = "My location"
+  }
+  button.disabled = true
+  button.textContent = "Finding you…"
+  navigator.geolocation.getCurrentPosition((found) => {
+    done()
+    stopPicking()
+    status.textContent = ""
+    const start = { lat: found.coords.latitude, lng: found.coords.longitude, label: "the start" }
+    setStart(start, true)
+    if (!settings.planOn) {
+      map.fitBounds(L.latLng(start.lat, start.lng).toBounds(30000), fitPadding())
+    }
+  }, (problem) => {
+    done()
+    status.textContent = problem.code === problem.PERMISSION_DENIED ?
+      "Your location is not allowed for this page: allow it in the browser's settings, or " +
+      "type or pick the start." :
+      "Your location could not be found: try again, or type or pick the start."
+  }, { timeout: 20000, maximumAge: 120000 })
+}
+
 function wirePlanner() {
   for (const [name, value] of Object.entries(PLAN_DEFAULTS)) {
     if (settings[name] === undefined) {
@@ -1551,6 +1587,7 @@ function wirePlanner() {
   // The list of towns under the start's field is filled by app.js, which shares it.
   byId("startText").value = settings.startText
   byId("startText").addEventListener("change", readStartText)
+  // On a phone the sheet gives the whole map to the pick, and comes back once it is made.
   byId("pickStart").addEventListener("click", () => {
     if (pickingStart) {
       stopPicking()
@@ -1558,14 +1595,21 @@ function wirePlanner() {
     }
     pickingStart = true
     byId("map").classList.add("picking")
-    byId("pickStart").textContent = "Click the map…"
+    byId("pickStart").textContent = PHONE.matches ? "Tap the map…" : "Click the map…"
+    if (PHONE.matches) {
+      showSheet("")
+    }
   })
   map.on("click", (event) => {
     if (pickingStart) {
       stopPicking()
       setStart({ lat: event.latlng.lat, lng: event.latlng.lng, label: "the start" }, true)
+      if (PHONE.matches) {
+        showSheet("planner")
+      }
     }
   })
+  byId("hereStart").addEventListener("click", startHere)
   for (const name of ["driveMinutes", "fieldHours"]) {
     const select = byId(name)
     select.value = String(settings[name])
@@ -1600,13 +1644,11 @@ function wirePlanner() {
     setTargets([])
   })
   listLineListeners.push(addListTick)
-  // From the list on the left: open the route panel, bring it into view where it is not
-  // over the map (on a narrow screen), and plan.
+  // From the list on the left: open the route panel (on a phone, its sheet in place of the
+  // list's) and plan.
   byId("planTargets").addEventListener("click", () => {
     byId("plannerBox").open = true
-    if (getComputedStyle(byId("planner")).position === "static") {
-      byId("planner").scrollIntoView({ block: "start" })
-    }
+    showSheet("planner")
     planNow()
     if (!settings.start) {
       byId("startText").focus()

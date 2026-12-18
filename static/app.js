@@ -74,6 +74,10 @@ const DEFAULTS = {
   homeText: HOME_TOWN,
   homeMiles: 0,
 }
+// Whether the page is laid out for a phone (app.css): the map fills the screen, and the panel
+// on the left and the route panel open as sheets over its lower part, from the bar at the
+// bottom.
+const PHONE = window.matchMedia("(max-width: 760px)")
 const DAY_FORMAT = new Intl.DateTimeFormat("en-US", {
   weekday: "short", day: "numeric", month: "short",
 })
@@ -766,7 +770,9 @@ function homeChanged() {
 
 // ---------------------------------------------------------------- loading
 
-async function loadEverything() {
+// keepView: leave the map where it is, as when reading again in the field (Reload on a phone),
+// instead of fitting it to the markers.
+async function loadEverything(keepView = false) {
   loadCount += 1
   const loadId = loadCount
   // The states chosen, then those read only for the home base, which are not shown.
@@ -796,7 +802,9 @@ async function loadEverything() {
     return
   }
   render()
-  fitToMarkers()
+  if (!keepView) {
+    fitToMarkers()
+  }
 
   await runPool(states, async (state) => {
     await guarded(`birdfinder.net for ${state.short}`, async () => {
@@ -855,7 +863,7 @@ async function loadEverything() {
   }
   loading = false
   render()
-  if (!userMovedMap) {
+  if (!userMovedMap && !keepView) {
     fitToMarkers()
   }
 }
@@ -1230,6 +1238,10 @@ function drawStatus(shown, places, leftOut) {
   status.className = problems.length ? "problem" : ""
   status.textContent = parts.join(" · ")
   byId("bar").hidden = !loading
+  // The phone's bar, where the status is out of sight while Birds is closed.
+  byId("phoneCount").textContent = birds.size ? String(birds.size) : ""
+  byId("phoneBar").classList.toggle("problem", problems.length > 0)
+  byId("phoneReload").textContent = loading ? "Reading…" : "Reload"
 }
 
 function fitToMarkers() {
@@ -1241,12 +1253,51 @@ function fitToMarkers() {
 }
 
 // Room to leave when the map is fitted to something: the route panel covers the map's right
-// side while it floats over it (on a wide screen, when open).
+// side while it floats over it (on a wide screen, when open), and on a phone an open sheet
+// covers the map's lower part.
 function fitPadding() {
+  if (PHONE.matches) {
+    const sheet = openSheet()
+    const bottom = (sheet ? sheet.offsetHeight : 0) + 16
+    return { paddingTopLeft: [16, 16], paddingBottomRight: [16, bottom] }
+  }
   const panel = byId("planner")
   const floating = getComputedStyle(panel).position === "absolute" && byId("plannerBox").open
   const right = floating ? panel.offsetWidth + 28 : 16
   return { paddingTopLeft: [16, 16], paddingBottomRight: [right, 16] }
+}
+
+// ---------------------------------------------------------------- phone
+
+// The sheet open on a phone: the panel on the left ("panel"), the route panel ("planner") or
+// none (""), which leaves the map alone. A wide screen shows both panels whatever is chosen.
+function showSheet(name) {
+  document.body.dataset.sheet = name
+  for (const button of byId("phoneBar").querySelectorAll("button[data-sheet]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.sheet === name))
+  }
+  if (name === "planner") {
+    byId("plannerBox").open = true
+  }
+}
+
+function openSheet() {
+  const name = document.body.dataset.sheet
+  return name ? byId(name) : null
+}
+
+function wirePhoneBar() {
+  for (const button of byId("phoneBar").querySelectorAll("button[data-sheet]")) {
+    button.addEventListener("click", () => {
+      const name = button.dataset.sheet
+      showSheet(name && document.body.dataset.sheet === name ? "" : name)
+    })
+  }
+  // Ask again for what eBird has: the program that serves the page keeps its answers for 15
+  // to 30 minutes, so asking more often brings nothing newer.
+  byId("phoneReload").addEventListener("click", () => {
+    loadEverything(true)
+  })
 }
 
 // ---------------------------------------------------------------- controls
@@ -1379,11 +1430,19 @@ function startMap() {
   map.getContainer().addEventListener("wheel", () => {
     userMovedMap = true
   })
+  // Two fingers on a phone: a pinch, which zooms without a drag.
+  map.getContainer().addEventListener("touchstart", (event) => {
+    if (event.touches.length > 1) {
+      userMovedMap = true
+    }
+  }, { passive: true })
 }
 
 async function start() {
   startMap()
   wireControls()
+  wirePhoneBar()
+  showSheet("")
   byId("status").textContent = "Reading eBird's names…"
   try {
     const taxonomy = await api("/api/taxonomy")
@@ -1403,6 +1462,10 @@ async function start() {
   }
   applyLists()
   byId("lists").open = life.size === 0
+  // On a phone with no life list yet, open Birds, where the lists are typed in.
+  if (!life.size) {
+    showSheet("panel")
+  }
   loadEverything()
 }
 

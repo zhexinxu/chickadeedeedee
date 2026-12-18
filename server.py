@@ -31,7 +31,10 @@ What goes where:
   12 km and the day. Both get a generic client name and nothing else. The places are stops
   and markers of the map (public hotspots, or the rounded position of a report), never the
   start of a route.
-- It listens on this computer only (127.0.0.1) and answers nothing but the routes below.
+- It listens on this computer only (127.0.0.1) and answers nothing but the routes below. It
+  answers only a page opened as http://localhost or http://127.0.0.1 at its own port, or under
+  a name given with --host-name: this computer's Tailscale name, for a phone that opens the
+  page through `tailscale serve`, which passes it on from the Tailscale network to 127.0.0.1.
 
 Routes (JSON). GET: /api/taxonomy, /api/notable?region=&back=, /api/recent?region=&back=,
 /api/species?region=&code=&back=, /api/birdfinder?region=. The regions are the six New England
@@ -1009,6 +1012,8 @@ class QuietServer(ThreadingHTTPServer):
     """The local server. A page that closes while an answer is on its way to it is no error
     worth a traceback in the terminal."""
     daemon_threads = True
+    # The names given with --host-name, besides localhost and 127.0.0.1.
+    host_names = frozenset()
 
     def handle_error(self, request, client_address):
         if isinstance(sys.exc_info()[1], ConnectionError):
@@ -1023,10 +1028,13 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def host_allowed(self):
-        """Answer only a page opened from this computer under this program's own address."""
+        """Answer only a page opened under this program's own address: on this computer, or
+        under a name given with --host-name. Another web page that gets the browser to call
+        this program under a name of its own is refused."""
         port = self.server.server_address[1]
         allowed_hosts = (f"localhost:{port}", f"127.0.0.1:{port}")
-        if self.headers.get("Host") in allowed_hosts:
+        host = self.headers.get("Host", "")
+        if host in allowed_hosts or host_name(host) in self.server.host_names:
             return True
         self.send_json(403, {"error": "open the page as http://localhost:%d" % port})
         return False
@@ -1113,10 +1121,31 @@ class Handler(BaseHTTPRequestHandler):
         print(f"{self.log_date_time_string()} {route} {status}", flush=True)
 
 
+def host_name(text):
+    """Return the name in a Host header or a --host-name value, in lower case and without a
+    port, a scheme or a path: "https://Mac.example.ts.net/" and "mac.example.ts.net:443" both
+    give "mac.example.ts.net". Return "" for text that holds no name."""
+    text = text.strip()
+    try:
+        name = urllib.parse.urlsplit(text if "//" in text else "//" + text).hostname
+    except ValueError:
+        return ""
+    return (name or "").rstrip(".")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Needs map: a local page over the eBird API")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
-    port = parser.parse_args().port
+    parser.add_argument(
+        "--host-name", action="append", default=[], metavar="NAME",
+        help="also answer a page opened under this name, such as this computer's Tailscale "
+             "name (mac.example.ts.net) while `tailscale serve` passes the page on to the "
+             "phone; may be given more than once")
+    arguments = parser.parse_args()
+    port = arguments.port
+    host_names = {host_name(text) for text in arguments.host_name}
+    if "" in host_names:
+        parser.error("--host-name needs a name, such as mac.example.ts.net")
     try:
         server = QuietServer(("127.0.0.1", port), Handler)
     except OSError as problem:
@@ -1125,11 +1154,14 @@ def main():
         print(f"Port {port} is in use: the Needs map is probably running already, so open "
               f"http://localhost:{port}. To start a second copy, add --port {port + 1}.")
         return
+    server.host_names = frozenset(host_names)
     read_drives()
     read_reports()
     read_earlier_checklists()
     threading.Thread(target=keep_saving_reports, daemon=True).start()
     print(f"Needs map: open http://localhost:{port} (Ctrl-C stops it)", flush=True)
+    for name in sorted(host_names):
+        print(f"On the phone, with Tailscale on: https://{name}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
