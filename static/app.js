@@ -30,7 +30,10 @@ const FILL_OF_LEVEL = { faint: FAINT_FILL, medium: MEDIUM_FILL, solid: 1 }
 const LEVEL_RANK = { faint: 0, medium: 1, solid: 2 }
 const DARK_INK = "#1d2327"
 // Each state with its corners, [[south, west], [north, east]]: the map is fitted to the states
-// chosen, and the states that come near the home base are read for it.
+// chosen, and the states that come near the home base are read for it. A state whose corners
+// hold much that is not the state has parts, each with its own corners, for the distance from
+// the home base: New York's corners hold Vermont, western Massachusetts and Connecticut, and
+// would put it 40 miles from Boston, where Long Island is 84 miles off and the rest 111.
 const STATES = [
   { code: "US-CT", short: "CT", corners: [[40.95, -73.73], [42.05, -71.79]] },
   { code: "US-MA", short: "MA", corners: [[41.19, -73.51], [42.89, -69.86]] },
@@ -38,6 +41,15 @@ const STATES = [
   { code: "US-NH", short: "NH", corners: [[42.7, -72.56], [45.31, -70.6]] },
   { code: "US-RI", short: "RI", corners: [[41.15, -71.91], [42.02, -71.12]] },
   { code: "US-VT", short: "VT", corners: [[42.73, -73.44], [45.02, -71.46]] },
+  {
+    code: "US-NY", short: "NY", corners: [[40.49, -79.77], [45.02, -71.85]],
+    parts: [[[40.49, -79.77], [45.02, -73.23]], [[40.54, -74.05], [41.3, -71.85]]],
+  },
+  { code: "US-NJ", short: "NJ", corners: [[38.92, -75.57], [41.36, -73.89]] },
+  { code: "US-PA", short: "PA", corners: [[39.71, -80.52], [42.27, -74.68]] },
+  { code: "US-DE", short: "DE", corners: [[38.45, -75.79], [39.84, -75.04]] },
+  { code: "US-MD", short: "MD", corners: [[37.88, -79.49], [39.73, -75.04]] },
+  { code: "US-DC", short: "DC", corners: [[38.79, -77.12], [39.0, -76.9]] },
   { code: "US-CO", short: "CO", corners: [[36.99, -109.06], [41.0, -102.04]] },
 ]
 const NEW_ENGLAND = ["US-CT", "US-MA", "US-ME", "US-NH", "US-RI", "US-VT"]
@@ -61,6 +73,31 @@ const SHAPES = {
   added: '<rect x="3.5" y="3.5" width="13" height="13" rx="2"/>',
   rarity: '<path d="M10 1.5 18.5 10 10 18.5 1.5 10Z"/>',
 }
+// How seldom a flagged bird was reported in its state in past years, as server.py reads them:
+// around this date (the Sundays within two weeks of it in each of the last PAST_YEARS years)
+// and through the year (a Sunday a month in each of the last SEASON_YEARS years). A bird
+// reported through the year in at least REGULAR_SEASON_YEARS of those years, and on at least
+// REGULAR_SEASON_DAYS of their Sundays, is regular there at some time of year, and at most out
+// of season now (a Great Egret in December); one reported around this date in more than
+// RARE_MOST_YEARS years is regular now. Either is plain, however eBird flags it, and is not
+// shown among the rare non-lifers. Any other is a true rarity: rare, as is a vagrant that
+// comes for a day or two in most years (a Summer Tanager in Maine), or a mega when reported on
+// none of the Sundays through the year and around this date in at most MEGA_MOST_YEARS years.
+// A scarce migrant that a Sunday a month catches once in three years (a Long-billed Dowitcher
+// in Rhode Island) is no mega. Megas are tagged and ringed, megas and then rare birds come
+// first in their group, and the route planner weighs both more (TIER_WEIGHT in planner.js).
+// The Sundays are those eBird answered for: it cannot work out the busiest days of the
+// biggest states (New York and Pennsylvania in mid-May), and those are left out.
+const PAST_YEARS = 10
+const SEASON_YEARS = 3
+const REGULAR_SEASON_YEARS = 2
+const REGULAR_SEASON_DAYS = 4
+const RARE_MOST_YEARS = 4
+const MEGA_MOST_YEARS = 1
+const TIER_RANK = { mega: 0, rare: 1, plain: 2 }
+const MEGA_COLOR = "#a1306e"
+// Pixels between a marker's edge and the outside of its mega ring.
+const MEGA_RING = 3
 const DEFAULTS = {
   days: 7,
   states: NEW_ENGLAND,
@@ -73,7 +110,19 @@ const DEFAULTS = {
   addedText: "",
   homeText: HOME_TOWN,
   homeMiles: 0,
+  showHere: false,
 }
+// Where this device is, on the map: a dot, and a ring as wide as the browser's doubt.
+const HERE_COLOR = "#1a73e8"
+const HERE_ZOOM = 12
+const NOTE_SECONDS = 7
+// A popup's widest content: on a phone narrower, so that it fits beside the map's buttons.
+const POPUP_WIDTH = 320
+const PHONE_POPUP_WIDTH = 280
+const LOCATE_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" ' +
+  'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
+  '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2" fill="currentColor"/>' +
+  '<path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>'
 // Whether the page is laid out for a phone (app.css): the map fills the screen, and the panel
 // on the left and the route panel open as sheets over its lower part, from the bar at the
 // bottom.
@@ -109,6 +158,13 @@ let homeRead = { place: "", miles: 0, states: new Set() }
 let rowsVersion = 0
 let listsVersion = 0
 let nearHomeKept = { key: "", birds: new Map() }
+// The species reported in each state in past years, for one day (pastYears.day): as they are
+// read, by "around 2019" (around this date) and "year 2024" (through that year), each with the
+// number of Sundays it was reported on, and once a state's years are all in, each species'
+// number of years of either kind and of Sundays through the year.
+const pastYears = { day: "", read: new Map(), counts: new Map() }
+let pastReading = null
+let statusArgs = null
 // Called after each redraw with the rows on show and each bird's rows (the route panel listens).
 const renderListeners = []
 // Called with a popup's box and its place, to add to the popup (conditions.js adds its check).
@@ -226,7 +282,7 @@ function evidenceText(entry) {
 // any other), a number inside when it stands for several species, and a fill as strong as its
 // checklists are many. Under a faint fill a white disc keeps the map from showing through.
 function pinSvg(kind, options) {
-  const { personal = false, size = 16, label = "", strength = 1 } = options || {}
+  const { personal = false, size = 16, label = "", strength = 1, mega = false } = options || {}
   const color = KINDS[kind].color
   const stroke = personal ? DARK_INK : "#ffffff"
   let text = ""
@@ -237,8 +293,15 @@ function pinSvg(kind, options) {
   }
   const backing = `<g fill="#ffffff" stroke="none">${SHAPES[kind]}</g>`
   const paint = `fill="${color}" fill-opacity="${strength}" stroke="${stroke}" stroke-width="2"`
-  return `<svg viewBox="0 0 20 20" width="${size}" height="${size}" aria-hidden="true">` +
-    `${backing}<g ${paint}>${SHAPES[kind]}</g>${text}</svg>`
+  let ring = ""
+  if (mega) {
+    const circle = '<circle cx="10" cy="10" r="10.6" fill="none"'
+    ring = `${circle} stroke="#ffffff" stroke-width="3.4"/>` +
+      `${circle} stroke="${MEGA_COLOR}" stroke-width="2"/>`
+  }
+  const box = mega ? "-2.5 -2.5 25 25" : "0 0 20 20"
+  return `<svg viewBox="${box}" width="${size}" height="${size}" aria-hidden="true">` +
+    `${ring}${backing}<g ${paint}>${SHAPES[kind]}</g>${text}</svg>`
 }
 
 // A marker's size: for one species, how many birds were counted; for several, how many species.
@@ -273,12 +336,23 @@ function tracePin(context, kind, x, y, unit) {
   }
 }
 
-// The same marker as pinSvg draws, painted on the map's canvas: a white backing, a thin dark
-// halo so that a faint marker still stands out, the fill, the outline and the number.
+// The same marker as pinSvg draws, painted on the map's canvas: around a mega a ring, then a
+// white backing, a thin dark halo so that a faint marker still stands out, the fill, the
+// outline and the number.
 function drawPin(context, point, pin) {
   const unit = pin.size / 20
   context.setLineDash([])
   context.globalAlpha = 1
+  if (pin.mega) {
+    context.beginPath()
+    context.arc(point.x, point.y, pin.size / 2 + 1, 0, 2 * Math.PI)
+    context.lineWidth = 4.4
+    context.strokeStyle = "#ffffff"
+    context.stroke()
+    context.lineWidth = 2.6
+    context.strokeStyle = MEGA_COLOR
+    context.stroke()
+  }
   tracePin(context, pin.kind, point.x, point.y, unit)
   context.fillStyle = "#ffffff"
   context.fill()
@@ -508,12 +582,16 @@ function birdOf(row, kind) {
   return { code, name: taxon ? taxon.name : row.name }
 }
 
-// A row with its kind and bird, as the map would show it, or null when a switch hides it: its
-// kind is not shown, it is older than the cutoff or outside the states chosen, or it is a
-// personal location or an unconfirmed rarity while those are hidden.
+// A row with its kind and bird, as the map would show it, or null when it is not shown: its
+// kind is not shown, it is a rare non-lifer regular in its state at some time of year, it is
+// older than the cutoff or outside the states chosen, or it is a personal location or an
+// unconfirmed rarity while those are hidden.
 function itemOf(row, cutoff) {
   const kind = kindOf(row)
   if (!kind || !settings[KINDS[kind].setting]) {
+    return null
+  }
+  if (kind === "rarity" && !isTrueRarity(row)) {
     return null
   }
   if (row.time < cutoff || !settings.states.includes(row.region)) {
@@ -565,7 +643,13 @@ function homeStates() {
     return []
   }
   const reachKm = settings.homeMiles * KM_PER_MILE
-  return STATES.filter((state) => kilometresToCorners(home, state.corners) <= reachKm)
+  return STATES.filter((state) => kilometresToState(home, state) <= reachKm)
+}
+
+// How far a place is from a state: from the nearest of its parts, or of its corners.
+function kilometresToState(place, state) {
+  const parts = state.parts || [state.corners]
+  return Math.min(...parts.map((corners) => kilometresToCorners(place, corners)))
 }
 
 // How far a place is from the nearest point within a state's corners (0 inside them).
@@ -618,6 +702,25 @@ function reliableSoFar(codes) {
   return Array.from(codes).every((code) => {
     return rowsOfBird.has(code) && reliable(spotsNearHome(rowsOfBird.get(code)))
   })
+}
+
+// Whether no switch can show a species: it is on the life list and not added, and wherever it
+// is flagged in a state chosen it is a regular bird of that state (a Great Egret in December),
+// which is left off the rare non-lifers. Whether it is reliable near home then changes nothing.
+// Until a state's past years are read, a bird flagged there may still be a true rarity.
+function neverShown(species) {
+  if ((life.size > 0 && !life.has(species)) || added.has(species)) {
+    return false
+  }
+  for (const row of rows.values()) {
+    if (row.flagged && row.species === species && settings.states.includes(row.region)) {
+      const past = pastOf(row)
+      if (!past || past.tier !== "plain") {
+        return false
+      }
+    }
+  }
+  return true
 }
 
 function reliable(spots) {
@@ -786,6 +889,7 @@ async function loadEverything(keepView = false) {
   homeRead = { place: homePlace(), miles: 0, states: new Set(nearHome.map((state) => state.code)) }
   problems = []
   truncatedStates = []
+  pastReading = null
   loading = true
   setProgress(0, 1)
   render()
@@ -802,7 +906,7 @@ async function loadEverything(keepView = false) {
     return
   }
   render()
-  if (!keepView) {
+  if (!keepView && !viewOnHere) {
     fitToMarkers()
   }
 
@@ -818,6 +922,9 @@ async function loadEverything(keepView = false) {
     return
   }
   render()
+  // With every flagged report in, the past years are read while the species lists are: at
+  // once from the days the program keeps, or from eBird beside the lists.
+  const pastRead = readPastYears(loadId)
 
   const recentOf = new Map()
   await runPool(states, async (state) => {
@@ -835,10 +942,11 @@ async function loadEverything(keepView = false) {
     if (loadId !== loadCount) {
       return
     }
-    const skip = task.forHome && home && settings.homeMiles && reliableSoFar(task.birds)
-    if (skip) {
+    const unneeded = task.forHome && neverShown(task.code)
+    const reliableNow = task.forHome && home && settings.homeMiles && reliableSoFar(task.birds)
+    if (!unneeded && reliableNow) {
       homeRead.miles = Math.max(homeRead.miles, settings.homeMiles)
-    } else {
+    } else if (!unneeded) {
       await guarded(`${task.code} in ${task.state.short}`, async () => {
         const parameters = { region: task.state.code, code: task.code, back: FETCH_DAYS }
         const reports = await api("/api/species", parameters)
@@ -863,9 +971,10 @@ async function loadEverything(keepView = false) {
   }
   loading = false
   render()
-  if (!userMovedMap && !keepView) {
+  if (!userMovedMap && !keepView && !viewOnHere) {
     fitToMarkers()
   }
+  await pastRead
 }
 
 async function guarded(what, work) {
@@ -876,12 +985,200 @@ async function guarded(what, work) {
   }
 }
 
+// ---------------------------------------------------------------- past years
+
+// The day on this device, as eBird writes it (2026-12-18).
+function localDay() {
+  const now = new Date()
+  const month = String(now.getMonth() + 1).padStart(2, "0")
+  const day = String(now.getDate()).padStart(2, "0")
+  return `${now.getFullYear()}-${month}-${day}`
+}
+
+// The same date in an earlier year, where 29 February is the 28th in a year without it.
+function sameDateIn(day, year) {
+  const [, month, date] = day.split("-")
+  const leap = new Date(year, 1, 29).getDate() === 29
+  return `${year}-${month}-${month === "02" && date === "29" && !leap ? "28" : date}`
+}
+
+// In each state chosen where eBird has flagged a species, read the species reported around
+// this date in each of the last PAST_YEARS years and through each of the last SEASON_YEARS, a
+// year a request. Once a state's years are all in, its tiers count and the
+// map and the lists are drawn again. The years read are kept for the day; one that failed is
+// asked for again at the next load.
+async function readPastYears(loadId) {
+  const day = localDay()
+  if (pastYears.day !== day) {
+    pastYears.day = day
+    pastYears.read.clear()
+    pastYears.counts.clear()
+  }
+  const wanted = new Set()
+  for (const row of rows.values()) {
+    if (row.flagged && row.species && settings.states.includes(row.region)) {
+      wanted.add(row.region)
+    }
+  }
+  const thisYear = Number(day.slice(0, 4))
+  const tasks = []
+  for (const state of STATES) {
+    if (!wanted.has(state.code) || pastYears.counts.has(state.code)) {
+      continue
+    }
+    if (!pastYears.read.has(state.code)) {
+      pastYears.read.set(state.code, new Map())
+    }
+    const read = pastYears.read.get(state.code)
+    for (let back = 1; back <= PAST_YEARS; back += 1) {
+      const key = `around ${thisYear - back}`
+      if (!read.has(key)) {
+        tasks.push({ state, key, route: "/api/history", date: sameDateIn(day, thisYear - back) })
+      }
+    }
+    for (let back = 1; back <= SEASON_YEARS; back += 1) {
+      const key = `year ${thisYear - back}`
+      if (!read.has(key)) {
+        tasks.push({ state, key, route: "/api/history-year", year: thisYear - back })
+      }
+    }
+  }
+  if (!tasks.length) {
+    return
+  }
+  pastReading = { done: 0, total: tasks.length }
+  drawStatusAgain()
+  await runPool(tasks, async (task) => {
+    if (loadId !== loadCount) {
+      return
+    }
+    await guarded(`past years in ${task.state.short}`, async () => {
+      const when = task.date ? { date: task.date } : { year: task.year }
+      const answer = await api(task.route, { region: task.state.code, ...when })
+      const read = pastYears.read.get(task.state.code)
+      if (pastYears.day !== day || !read) {
+        return
+      }
+      read.set(task.key, { counts: new Map(Object.entries(answer.counts)), days: answer.days })
+      if (read.size === PAST_YEARS + SEASON_YEARS) {
+        pastYears.counts.set(task.state.code, yearsOfSpecies(read))
+        render()
+      }
+    })
+    if (loadId === loadCount) {
+      pastReading.done += 1
+      drawStatusAgain()
+    }
+  })
+  if (loadId === loadCount) {
+    pastReading = null
+    drawStatusAgain()
+  }
+}
+
+// In how many of the years read each species was reported, around this date and through the
+// year, and on how many Sundays through the year.
+function yearsOfSpecies(read) {
+  const around = new Map()
+  const through = new Map()
+  const throughDays = new Map()
+  let sundays = 0
+  for (const [key, answer] of read) {
+    const years = key.startsWith("around") ? around : through
+    if (years === through) {
+      sundays += answer.days
+    }
+    for (const [code, days] of answer.counts) {
+      years.set(code, (years.get(code) || 0) + 1)
+      if (years === through) {
+        throughDays.set(code, (throughDays.get(code) || 0) + days)
+      }
+    }
+  }
+  return { around, through, throughDays, sundays }
+}
+
+// How seldom a flagged report's species was reported in its state in the past years: its
+// tier, its years around this date, its years and Sundays through the year, and the state.
+// Null for a report eBird has not flagged, and until its state's years are all in.
+function pastOf(row) {
+  const counts = row.flagged && row.species ? pastYears.counts.get(row.region) : null
+  if (!counts) {
+    return null
+  }
+  const years = counts.around.get(row.species) || 0
+  const yearRound = counts.through.get(row.species) || 0
+  const yearDays = counts.throughDays.get(row.species) || 0
+  const regular = yearRound >= REGULAR_SEASON_YEARS && yearDays >= REGULAR_SEASON_DAYS
+  let tier = "plain"
+  if (yearDays === 0 && years <= MEGA_MOST_YEARS) {
+    tier = "mega"
+  } else if (!regular && years <= RARE_MOST_YEARS) {
+    tier = "rare"
+  }
+  return { tier, years, yearDays, sundays: counts.sundays, region: row.region }
+}
+
+// Whether a rare non-lifer's report is shown: unless its state's past years make its bird a
+// regular one there (pastOf). Until they are read, every flagged report is.
+function isTrueRarity(row) {
+  const past = pastOf(row)
+  return !past || past.tier !== "plain"
+}
+
+// Of two such answers, the rarer: the higher tier, then the fewer years around this date.
+function rarer(first, second) {
+  if (!first || !second) {
+    return first || second
+  }
+  const gap = TIER_RANK[second.tier] - TIER_RANK[first.tier] || second.years - first.years
+  return gap < 0 ? second : first
+}
+
+function isMega(entry) {
+  return Boolean(entry.past) && entry.past.tier === "mega"
+}
+
+// Where a bird comes in its group: megas, then rare birds, then the rest.
+function tierRank(entry) {
+  return entry.past ? TIER_RANK[entry.past.tier] : TIER_RANK.plain
+}
+
+// The tag after a bird's name for how rare it is in its state: MEGA for a mega, and "rare" for
+// a rare bird unless it is listed among the rare non-lifers already. A bird regular there at
+// some time of year has none, however eBird flags it.
+function rarityTag(entry) {
+  if (isMega(entry)) {
+    return element("span", "tag mega", "MEGA")
+  }
+  const rare = Boolean(entry.past) && entry.past.tier === "rare" && entry.kind !== "rarity"
+  return rare ? element("span", "tag rare", "rare") : null
+}
+
+// What a marker's box says of a bird's past years in its state.
+function pastText(past) {
+  const state = STATES.find((each) => each.code === past.region)
+  const around = `Reported in ${state ? state.short : past.region} within two weeks of this ` +
+    `date in ${past.years} of the last ${PAST_YEARS} years`
+  const through = `on ${past.yearDays} of ${past.sundays} Sundays, one a month, in the last ` +
+    `${SEASON_YEARS} years`
+  if (past.tier !== "plain") {
+    return `${around}, and ${through}`
+  }
+  if (past.years <= RARE_MOST_YEARS) {
+    return `${around}, but ${through}: regular there at some time of year`
+  }
+  return around
+}
+
 // The species lists to read. Near the home base, nearest state first: every species reported
 // there that could be left out, being wanted or flagged in a state chosen. These come first,
 // so that a bird is left out before it would be shown, and a list read only for the home base
 // (forHome) is skipped once the states read before show reliable every bird it decides on:
-// the species, and its forms flagged in a state chosen. Then in each state chosen: every
-// species wanted there. A list is read once, whatever asks for it.
+// the species, and its forms flagged in a state chosen. It is skipped as well when no switch
+// can show the species (neverShown), which is most flagged birds once the past years are
+// read. Then in each state chosen: every species wanted there. A list is read once, whatever
+// asks for it.
 function speciesTasks(chosen, nearHome, recentOf) {
   const wantedIn = new Map()
   for (const state of chosen) {
@@ -915,7 +1212,7 @@ function speciesTasks(chosen, nearHome, recentOf) {
       }
     }
     const nearestFirst = nearHome.slice().sort((first, second) => {
-      return kilometresToCorners(home, first.corners) - kilometresToCorners(home, second.corners)
+      return kilometresToState(home, first) - kilometresToState(home, second)
     })
     for (const state of nearestFirst) {
       for (const report of recentOf.get(state.code) || []) {
@@ -977,7 +1274,8 @@ function render() {
     rowsOfBird.get(item.bird.code).push(item.row)
   }
   const places = drawMarkers(focused, rowsOfBird)
-  drawStatus(focused, places, leftOut)
+  statusArgs = [focused, places, leftOut]
+  drawStatus(...statusArgs)
   for (const listener of renderListeners) {
     listener(shown, rowsOfBird)
   }
@@ -1015,11 +1313,13 @@ function drawMarkers(shown, rowsOfBird) {
     const birds = places.get(key).birds
     if (!birds.has(item.bird.code)) {
       const start = { bird: item.bird, kind: item.kind, latest: item.row, checklists: 0 }
-      birds.set(item.bird.code, { ...start, days: 0, flagged: false, confirmed: false })
+      const marks = { flagged: false, confirmed: false, past: null }
+      birds.set(item.bird.code, { ...start, days: 0, ...marks })
     }
     const entry = birds.get(item.bird.code)
     entry.flagged = entry.flagged || item.row.flagged
     entry.confirmed = entry.confirmed || item.row.confirmed
+    entry.past = rarer(entry.past, pastOf(item.row))
     if (item.row.time > entry.latest.time) {
       entry.latest = item.row
     }
@@ -1028,7 +1328,9 @@ function drawMarkers(shown, rowsOfBird) {
   const pins = []
   for (const place of places.values()) {
     const entries = Array.from(place.birds.values())
-    entries.sort((first, second) => KINDS[first.kind].rank - KINDS[second.kind].rank)
+    entries.sort((first, second) => {
+      return KINDS[first.kind].rank - KINDS[second.kind].rank || tierRank(first) - tierRank(second)
+    })
     for (const entry of entries) {
       Object.assign(entry, evidenceNear(place.row, rowsOfBird.get(entry.bird.code)))
     }
@@ -1041,22 +1343,25 @@ function drawMarkers(shown, rowsOfBird) {
       size,
       label: entries.length > 1 ? String(entries.length) : "",
       strength: Math.max(...fills),
+      mega: entries.some(isMega),
     }
     const marker = new PinMarker([place.row.lat, place.row.lng], {
       renderer: pinRenderer,
-      radius: size / 2,
+      radius: size / 2 + (pin.mega ? MEGA_RING : 0),
       pin,
     })
-    marker.bindPopup(() => popupFor(place.row, entries), { maxWidth: 320 })
+    marker.bindPopup(() => popupFor(place.row, entries), { maxWidth: POPUP_WIDTH })
     const hover = { direction: "top", offset: [0, -size / 2] }
     marker.bindTooltip(() => element("span", "", hoverText(place.row, entries)), hover)
     pins.push(marker)
   }
-  // Drawn in this order, so the last are on top: rare non-lifers first and lifers last, and
-  // within a kind the big markers first, where a small one would otherwise hide under them.
+  // Drawn in this order, so the last are on top: rare non-lifers first and lifers last, then
+  // the markers with a mega, and within each the big markers first, where a small one would
+  // otherwise hide under them.
   pins.sort((first, second) => {
+    const megaGap = first.options.pin.mega - second.options.pin.mega
     const rankGap = KINDS[second.options.pin.kind].rank - KINDS[first.options.pin.kind].rank
-    return rankGap || second.options.pin.size - first.options.pin.size
+    return megaGap || rankGap || second.options.pin.size - first.options.pin.size
   })
   for (const marker of pins) {
     marker.addTo(markerLayer)
@@ -1090,10 +1395,7 @@ function popupFor(placeRow, entries) {
     glyph.innerHTML = pinSvg(entry.kind)
     const count = entry.latest.count ? ` × ${entry.latest.count}` : ""
     const name = element("span")
-    name.append(element("strong", "", entry.bird.name), count)
-    for (const tag of tagsFor(entry)) {
-      name.append(element("span", "tag", tag))
-    }
+    name.append(element("strong", "", entry.bird.name), count, ...tagsFor(entry))
     const when = element("span", "when", `${whenText(entry.latest)} · `)
     const checklist = element("a", "", "checklist")
     checklist.href = `https://ebird.org/checklist/${encodeURIComponent(entry.latest.subId)}`
@@ -1104,6 +1406,9 @@ function popupFor(placeRow, entries) {
       when.append(` · ${evidenceText(entry)} within ${NEARBY_KM} km`)
     }
     line.append(glyph, name, when)
+    if (entry.past) {
+      line.append(element("span", "when", pastText(entry.past)))
+    }
     list.append(line)
   }
   box.append(list)
@@ -1115,14 +1420,15 @@ function popupFor(placeRow, entries) {
 
 function tagsFor(entry) {
   const tags = []
-  if (entry.flagged && entry.kind !== "rarity") {
-    tags.push("rare")
+  const rarity = rarityTag(entry)
+  if (rarity) {
+    tags.push(rarity)
   }
   if (entry.flagged && !entry.confirmed) {
-    tags.push("unconfirmed")
+    tags.push(element("span", "tag", "unconfirmed"))
   }
   if (entry.latest.escapee) {
-    tags.push("escapee")
+    tags.push(element("span", "tag", "escapee"))
   }
   return tags
 }
@@ -1132,11 +1438,12 @@ function drawList(shown, leftOut) {
   for (const item of shown) {
     if (!birds.has(item.bird.code)) {
       const start = { bird: item.bird, kind: item.kind, places: new Set(), latest: item.row }
-      birds.set(item.bird.code, { ...start, flagged: false })
+      birds.set(item.bird.code, { ...start, flagged: false, past: null })
     }
     const entry = birds.get(item.bird.code)
     entry.places.add(placeKey(item.row))
     entry.flagged = entry.flagged || item.row.flagged
+    entry.past = rarer(entry.past, pastOf(item.row))
     if (item.row.time > entry.latest.time) {
       entry.latest = item.row
     }
@@ -1153,7 +1460,9 @@ function drawList(shown, leftOut) {
     if (!entries.length) {
       continue
     }
-    entries.sort((first, second) => second.latest.time - first.latest.time)
+    entries.sort((first, second) => {
+      return tierRank(first) - tierRank(second) || second.latest.time - first.latest.time
+    })
     const heading = element("div", "group")
     const glyph = element("span", "glyph")
     glyph.innerHTML = pinSvg(kind)
@@ -1200,8 +1509,9 @@ function birdButton(entry) {
   button.type = "button"
   button.setAttribute("aria-pressed", String(entry.bird.code === focusCode))
   const name = element("span", "name", entry.bird.name)
-  if (entry.flagged && entry.kind !== "rarity") {
-    name.append(element("span", "tag", "rare"))
+  const rarity = rarityTag(entry)
+  if (rarity) {
+    name.append(rarity)
   }
   const places = entry.places.size === 1 ? "1 place" : `${entry.places.size} places`
   const day = DAY_FORMAT.format(new Date(entry.latest.time))
@@ -1221,6 +1531,10 @@ function drawStatus(shown, places, leftOut) {
   const parts = [`${subject} at ${places} ${places === 1 ? "place" : "places"}`]
   if (loading) {
     parts.push(byId("bar").dataset.text || "reading the rarities")
+  }
+  if (pastReading) {
+    const { done, total } = pastReading
+    parts.push(`checking past years for rarities (${done} of ${total})`)
   }
   if (!life.size) {
     parts.push("add your life list under Your lists to see lifers")
@@ -1242,6 +1556,13 @@ function drawStatus(shown, places, leftOut) {
   byId("phoneCount").textContent = birds.size ? String(birds.size) : ""
   byId("phoneBar").classList.toggle("problem", problems.length > 0)
   byId("phoneReload").textContent = loading ? "Reading…" : "Reload"
+}
+
+// The status again, as the last drawing left it, with what has been read since.
+function drawStatusAgain() {
+  if (statusArgs) {
+    drawStatus(...statusArgs)
+  }
 }
 
 function fitToMarkers() {
@@ -1300,6 +1621,148 @@ function wirePhoneBar() {
   })
 }
 
+// ---------------------------------------------------------------- where you are
+
+// The button under the zoom buttons shows where this device is, and keeps the dot up to date
+// while it is on. The browser asks once whether the page may know it, and tells it only on a
+// page opened as https or as localhost. The position stays in this page: nothing is sent,
+// though the map's tiles of where you are come from OpenStreetMap, as for any place shown.
+let hereLayer = null
+let lastHere = null
+// Whether the map was brought to the dot: a load then leaves the map there instead of fitting
+// it to the markers, until the dot is turned off or a state is added.
+let viewOnHere = false
+
+const LocateControl = L.Control.extend({
+  options: { position: "topleft" },
+  onAdd() {
+    const bar = L.DomUtil.create("div", "leaflet-bar locate")
+    const button = L.DomUtil.create("a", "", bar)
+    button.id = "locate"
+    button.href = "#"
+    button.setAttribute("role", "button")
+    button.setAttribute("aria-pressed", "false")
+    button.title = "Show where you are"
+    button.setAttribute("aria-label", "Show where you are")
+    button.innerHTML = LOCATE_ICON
+    L.DomEvent.disableClickPropagation(bar)
+    L.DomEvent.on(button, "click", (event) => {
+      L.DomEvent.preventDefault(event)
+      pressLocate()
+    })
+    return bar
+  },
+})
+
+// On: find the device and bring it into view. On already: bring the dot back into view when
+// the map has moved away from it, or else turn it off.
+function pressLocate() {
+  if (!settings.showHere) {
+    turnLocateOn()
+    return
+  }
+  if (lastHere && !map.getBounds().contains(lastHere.latlng)) {
+    drawHere(lastHere, true)
+    return
+  }
+  turnLocateOff()
+}
+
+function turnLocateOn() {
+  if (!window.isSecureContext || !navigator.geolocation) {
+    showMapNote("The browser gives the page your location only when it is opened as https " +
+      "(through Tailscale on a phone) or as localhost.")
+    return
+  }
+  settings.showHere = true
+  saveSettings()
+  lastHere = null
+  byId("locate").setAttribute("aria-pressed", "true")
+  map.locate({ watch: true, setView: false, enableHighAccuracy: true, maximumAge: 15000,
+    timeout: 30000 })
+}
+
+function turnLocateOff() {
+  settings.showHere = false
+  saveSettings()
+  map.stopLocate()
+  hereLayer.clearLayers()
+  lastHere = null
+  viewOnHere = false
+  byId("locate").setAttribute("aria-pressed", "false")
+}
+
+// Draw the dot, and on the first fix (or when asked) fit the map to it: close enough to see
+// the birds around, and above an open sheet on a phone.
+function drawHere(found, bringIntoView) {
+  hereLayer.clearLayers()
+  L.circle(found.latlng, { radius: found.accuracy, pane: "here", interactive: false,
+    stroke: false, fillColor: HERE_COLOR, fillOpacity: 0.12 }).addTo(hereLayer)
+  L.circleMarker(found.latlng, { radius: 7, pane: "here", interactive: false, color: "#ffffff",
+    weight: 2.5, fillColor: HERE_COLOR, fillOpacity: 1 }).addTo(hereLayer)
+  if (bringIntoView) {
+    userMovedMap = true
+    viewOnHere = true
+    const fit = () => {
+      map.fitBounds(found.bounds, { maxZoom: Math.max(map.getZoom(), HERE_ZOOM), ...fitPadding() })
+    }
+    // Leaflet (1.9) drops a new view while a zoom is under way, as when a load has just fitted
+    // the map to the markers, and starts a zoom only at the next frame. So look one frame
+    // later, and wait for that zoom to end.
+    requestAnimationFrame(() => {
+      if (map._animatingZoom) {
+        map.once("zoomend", fit)
+      } else {
+        fit()
+      }
+    })
+  }
+}
+
+function wireHere() {
+  map.createPane("here")
+  map.getPane("here").style.zIndex = 620
+  map.getPane("here").style.pointerEvents = "none"
+  hereLayer = L.layerGroup().addTo(map)
+  new LocateControl().addTo(map)
+  map.on("locationfound", (event) => {
+    if (!settings.showHere) {
+      return
+    }
+    const first = lastHere === null
+    lastHere = { latlng: event.latlng, accuracy: event.accuracy, bounds: event.bounds }
+    drawHere(lastHere, first)
+  })
+  map.on("locationerror", (event) => {
+    if (!settings.showHere) {
+      return
+    }
+    if (event.code === 1) {
+      turnLocateOff()
+      showMapNote("Your location is not allowed for this page: allow it in the browser's " +
+        "settings.")
+    } else if (!lastHere) {
+      showMapNote("Your location could not be found yet. The dot comes when it is.")
+    }
+  })
+  if (settings.showHere) {
+    turnLocateOn()
+  }
+}
+
+// A short note over the top of the map, for a few seconds.
+let noteTimer = null
+
+function showMapNote(text) {
+  const note = byId("mapNote")
+  note.textContent = text
+  note.hidden = false
+  clearTimeout(noteTimer)
+  noteTimer = setTimeout(() => {
+    note.hidden = true
+  }, NOTE_SECONDS * 1000)
+}
+
 // ---------------------------------------------------------------- controls
 
 function wireControls() {
@@ -1324,6 +1787,7 @@ function wireControls() {
       settings.states = chosen.map((other) => other.code)
       saveSettings()
       if (box.checked && !loadedStates.has(state.code)) {
+        viewOnHere = false
         loadEverything()
       } else {
         render()
@@ -1371,7 +1835,9 @@ function wireControls() {
   for (const glyph of document.querySelectorAll(".glyph[data-kind]")) {
     const strength = Number(glyph.dataset.strength || 1)
     const size = Number(glyph.dataset.size || 16)
-    glyph.innerHTML = pinSvg(glyph.dataset.kind, { strength, size, label: glyph.dataset.label })
+    const label = glyph.dataset.label
+    const mega = glyph.dataset.mega === "true"
+    glyph.innerHTML = pinSvg(glyph.dataset.kind, { strength, size, label, mega })
   }
   byId("lifeText").value = settings.lifeText
   byId("addedText").value = settings.addedText
@@ -1436,10 +1902,27 @@ function startMap() {
       userMovedMap = true
     }
   }, { passive: true })
+  map.on("popupopen", keepPopupClear)
+}
+
+// A popup that opens is laid out again and the map panned to show it clear of what covers the
+// map: the buttons at its top left, and the open sheet on a phone or the route panel beside
+// it. On a phone it is narrower, so that it fits beside the buttons.
+function keepPopupClear(event) {
+  const popup = event.popup
+  const mapBox = map.getContainer().getBoundingClientRect()
+  const buttons = map.getContainer().querySelector(".leaflet-top.leaflet-left")
+  const left = buttons ? buttons.getBoundingClientRect().right - mapBox.left + 4 : 5
+  const [right, bottom] = fitPadding().paddingBottomRight
+  popup.options.maxWidth = PHONE.matches ? PHONE_POPUP_WIDTH : POPUP_WIDTH
+  popup.options.autoPanPaddingTopLeft = L.point(left, 5)
+  popup.options.autoPanPaddingBottomRight = L.point(right, bottom)
+  popup.update()
 }
 
 async function start() {
   startMap()
+  wireHere()
   wireControls()
   wirePhoneBar()
   showSheet("")

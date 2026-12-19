@@ -1,6 +1,6 @@
-"""Needs map: a page on this computer that maps recent reports, in New England and Colorado, of
-the birds you still need (not on your life list), of species you add by hand and of flagged
-rarities.
+"""Needs map: a page on this computer that maps recent reports, in New England, New York to
+Maryland, and Colorado, of the birds you still need (not on your life list), of species you add
+by hand and of flagged rarities.
 
 Start it from this folder, then open http://localhost:8766 in a browser:
     python3 -I -B server.py
@@ -13,6 +13,13 @@ What goes where:
   storage and matched to eBird's names there. They are never sent to this program or anyone.
 - This program asks eBird for public reports only (by state and species code), removes every
   observer's name from the answers, and replaces the names of personal locations.
+- To tell a true rarity from a regular bird out of season that eBird has flagged, the page asks
+  how often a species was reported in its state in past years. For that this program asks
+  eBird for the species reported in a state on a few past days: the Sundays within two weeks
+  of the same date in each of the last ten years, and a Sunday a month in each of the last
+  three. Of each answer only the species codes are kept, in cache/history.json, for twelve
+  years: a past day does not change. At most two such days are asked for at once. A day eBird
+  cannot answer (the busiest days of the biggest states) is left out.
 - birdfinder.net (a mirror of eBird's rare-bird feed) is read as a second source of rarities,
   with a generic client name. Its place names, which include home addresses, are not kept.
 - Driving times for the route panel come from a public routing service (Valhalla on
@@ -37,12 +44,15 @@ What goes where:
   page through `tailscale serve`, which passes it on from the Tailscale network to 127.0.0.1.
 
 Routes (JSON). GET: /api/taxonomy, /api/notable?region=&back=, /api/recent?region=&back=,
-/api/species?region=&code=&back=, /api/birdfinder?region=. The regions are the six New England
-states and Colorado. POST: /api/drive-matrix {sources, targets, kept_only} and /api/drive-legs
-{points}, and /api/conditions {points, day}, with points as {lat, lng}; kept_only answers from
-the kept times alone and sends nothing. Forecasts are kept in memory for 30 minutes and tide
-tables for 12 hours; the weather service's grid for a position and the list of tide stations
-are kept in cache/.
+/api/species?region=&code=&back=, /api/birdfinder?region=, /api/history?region=&date= (on how
+many of the Sundays within two weeks of a past date each species was reported) and
+/api/history-year?region=&year= (of the Sundays nearest the 15th of each month of a past year).
+The regions are the six New England states, New York, New Jersey, Pennsylvania, Delaware,
+Maryland, the District of Columbia and Colorado. POST: /api/drive-matrix {sources,
+targets, kept_only} and /api/drive-legs {points}, and /api/conditions {points, day}, with
+points as {lat, lng}; kept_only answers from the kept times alone and sends nothing. Forecasts
+are kept in memory for 30 minutes and tide tables for 12 hours; the weather service's grid for
+a position and the list of tide stations are kept in cache/.
 eBird's answers are kept for 15 minutes (flagged reports) or 30 minutes (a state's and a
 species' lists, which eBird itself updates hours behind), in memory and in
 cache/ebird_reports.json, so that starting again does not ask for them again. That file holds
@@ -116,9 +126,40 @@ REPORTS_SAVED_EVERY_SECONDS = 5
 # checklist at the same place still counts as a day on which the bird was reported there.
 EARLIER_FILE = CACHE / "earlier_checklists.json"
 EARLIER_KEPT_DAYS = 8
+# The page asks how often a flagged bird was reported in its state in past years around this
+# date, and whether it is seen there at other times of year. For a past date this program
+# reads the species reported in the state on each Sunday within HISTORY_WINDOW_DAYS of it:
+# the same few days for every date near them, so that one day read serves a month of dates.
+# For a past year it reads the Sunday nearest the 15th of each month. A past day does not
+# change, so its species are kept in cache/history.json, for HISTORY_KEPT_YEARS. A date asked
+# about is between HISTORY_OLDEST_YEARS back and far enough back that its Sundays are all
+# past; a year, a whole one before this one.
+HISTORY_FILE = CACHE / "history.json"
+# At most this many past days are asked for at once, of the EBIRD_AT_ONCE requests to eBird,
+# so that the page's other requests always find a free one.
+HISTORY_AT_ONCE = 2
+# eBird works out a whole state's past day when it is first asked for it, and on a busy day (a
+# Christmas Bird Count Sunday) that took it more than EBIRD_TIMEOUT_SECONDS (18 Dec 2026: three
+# tries in a row for Connecticut on 14 Dec 2025, then 0.3 seconds once it was done). So a past
+# day's answer may take this long, a little more than the 60 seconds after which eBird's own
+# gateway gives up and answers 504. It did that every time for the busiest days of the biggest
+# states (New York and Pennsylvania on 18 May and 15 June 2025), and for the whole state only:
+# a lighter question did not help. Such a day is left out of the answers (taxa_or_none) and
+# not asked for again for HISTORY_RETRY_SECONDS. An answer counts the days that were read,
+# and is given only if at least half of them were.
+HISTORY_TIMEOUT_SECONDS = 70
+HISTORY_RETRY_SECONDS = 7 * 24 * 3600
+HISTORY_WINDOW_DAYS = 14
+HISTORY_KEPT_YEARS = 12
+HISTORY_OLDEST_YEARS = 30
+SUNDAY = 6
+# The taxa that count as a species: the species itself and its subspecies, forms and
+# intergrades. Spuhs, slashes, hybrids and domestic types count as none.
+SPECIES_FORMS = ("issf", "form", "intergrade")
 TAXONOMY_KEPT_SECONDS = 30 * 24 * 3600
 MAX_DAYS_BACK = 30
-REGIONS = ("US-CT", "US-MA", "US-ME", "US-NH", "US-RI", "US-VT", "US-CO")
+REGIONS = ("US-CT", "US-MA", "US-ME", "US-NH", "US-RI", "US-VT",
+           "US-NY", "US-NJ", "US-PA", "US-DE", "US-MD", "US-DC", "US-CO")
 BIRDFINDER = "https://birdfinder.net/region.php?region="
 BIRDFINDER_ROW = re.compile(r'<tr role="row">(.*?)</tr>', re.S)
 BIRDFINDER_CELL = re.compile(r'<td role="cell">(.*?)</td>', re.S)
@@ -160,8 +201,9 @@ TIDE_STATIONS_KEPT_SECONDS = 30 * 24 * 3600
 TIDES_KEPT_SECONDS = 12 * 3600
 # A stop gets the tide table of the nearest station this close, and none if there is none.
 TIDE_STATION_KM = 12
-# The corners of the area whose tide stations are kept: New England with a margin.
-TIDE_BOX = (40.5, 47.6, -74.2, -66.7)
+# The corners of the area whose tide stations are kept: the coasts from the Chesapeake to
+# Maine with a margin (Colorado has none).
+TIDE_BOX = (37.8, 47.6, -77.3, -66.7)
 MAX_CONDITION_POINTS = 12
 CONDITIONS_AT_ONCE = 4
 DAYS_AHEAD = 8
@@ -195,6 +237,9 @@ weather_grids_lock = threading.Lock()
 weather_grids = {}
 tide_stations_lock = threading.Lock()
 ebird_slots = threading.BoundedSemaphore(EBIRD_AT_ONCE)
+history_slots = threading.BoundedSemaphore(HISTORY_AT_ONCE)
+# answer_wait.seconds, while set in a thread, is how long its requests' answers may take.
+answer_wait = threading.local()
 ebird_pace_lock = threading.Lock()
 next_ebird_start = 0.0
 ebird_spacing = EBIRD_SECONDS_BETWEEN_STARTS
@@ -210,6 +255,12 @@ reports_unsaved = False
 earlier_lock = threading.Lock()
 earlier_checklists = {}
 earlier_unsaved = False
+# history_days holds the taxa reported in a state on a past day, by "region/2019-12-15".
+history_lock = threading.Lock()
+history_days = {}
+history_unsaved = False
+# history_unanswered holds when eBird last gave up on a past day (504), by the same names.
+history_unanswered = {}
 answers_lock = threading.Lock()
 taxonomy_lock = threading.Lock()
 birdfinder_lock = threading.Lock()
@@ -240,7 +291,7 @@ def open_connection_quickly(host=ebird_api.API_HOST):
     applies to the answer. A stall is noted in the terminal, without the request's address.
     """
     connection = open_plain_connection(host)
-    waiting_for_answer = connection.timeout
+    waiting_for_answer = getattr(answer_wait, "seconds", None) or connection.timeout
     connection.timeout = CONNECT_TIMEOUT_SECONDS
     try:
         connection.connect()
@@ -295,19 +346,12 @@ def quicken_ebird_pace():
         ebird_spacing = max(quicker, EBIRD_SECONDS_BETWEEN_STARTS)
 
 
-def ask_ebird(kept_seconds, path, **parameters):
-    """Return the public fields of eBird's reports for a path, from the kept answers when it
-    was asked recently. Up to EBIRD_AT_ONCE requests are under way at once, so one that
-    stalls does not hold up the rest, and they start at a pace that eBird accepts (see
-    slow_ebird_pace). A request that eBird keeps refusing is given up after
+def paced_ebird_get(path, **parameters):
+    """Return eBird's answer for a path. Up to EBIRD_AT_ONCE requests are under way at once,
+    so one that stalls does not hold up the rest, and they start at a pace that eBird accepts
+    (see slow_ebird_pace). A request that eBird keeps refusing is given up after
     EBIRD_PATIENCE_SECONDS.
     """
-    global reports_unsaved
-    name = path + "?" + urllib.parse.urlencode(sorted(parameters.items()))
-    with reports_lock:
-        kept = kept_reports.get(name)
-    if kept and 0 <= time.time() - kept[0] < kept_seconds:
-        return kept[1]
     give_up_at = time.monotonic() + EBIRD_PATIENCE_SECONDS
     while True:
         wait_for_ebird_turn()
@@ -321,6 +365,20 @@ def ask_ebird(kept_seconds, path, **parameters):
                 raise
             slow_ebird_pace(asked_at)
     quicken_ebird_pace()
+    return answer
+
+
+def ask_ebird(kept_seconds, path, **parameters):
+    """Return the public fields of eBird's reports for a path, from the kept answers when it
+    was asked recently, or else asked at the shared pace (paced_ebird_get).
+    """
+    global reports_unsaved
+    name = path + "?" + urllib.parse.urlencode(sorted(parameters.items()))
+    with reports_lock:
+        kept = kept_reports.get(name)
+    if kept and 0 <= time.time() - kept[0] < kept_seconds:
+        return kept[1]
+    answer = paced_ebird_get(path, **parameters)
     reports = [slim_report(report) for report in answer]
     with reports_lock:
         kept_reports[name] = (time.time(), reports)
@@ -373,14 +431,15 @@ def save_reports():
 
 
 def keep_saving_reports():
-    """Save eBird's answers and the remembered checklists every few seconds for as long as
-    the program runs.
+    """Save eBird's answers, the remembered checklists and the past days every few seconds
+    for as long as the program runs.
     """
     while True:
         time.sleep(REPORTS_SAVED_EVERY_SECONDS)
         try:
             save_reports()
             save_earlier_checklists()
+            save_history()
         except OSError as problem:
             print(f"eBird's answers were not saved ({type(problem).__name__})", flush=True)
 
@@ -532,8 +591,145 @@ def read_birdfinder(region):
         return reports
 
 
+# ---------------------------------------------------------------- past years
+
+def sampled_days(around):
+    """Return the Sundays within HISTORY_WINDOW_DAYS of a date: four or five."""
+    window = range(-HISTORY_WINDOW_DAYS, HISTORY_WINDOW_DAYS + 1)
+    days = [around + datetime.timedelta(days=offset) for offset in window]
+    return [day for day in days if day.weekday() == SUNDAY]
+
+
+def monthly_days(year):
+    """Return the Sunday nearest the 15th of each month of a year: twelve days for the
+    seasons, which are among the Sundays read around a date."""
+    days = []
+    for month in range(1, 13):
+        middle = datetime.date(year, month, 15)
+        ahead = (SUNDAY - middle.weekday()) % 7
+        days.append(middle + datetime.timedelta(days=ahead if ahead <= 3 else ahead - 7))
+    return days
+
+
+def taxa_reported_on(region, day):
+    """Return the codes of the taxa reported in a state on a past day, as eBird lists them:
+    one report each, of which only the code is kept. Kept for good once read.
+    """
+    global history_unsaved
+    name = f"{region}/{day.isoformat()}"
+    with history_lock:
+        kept = history_days.get(name)
+    if kept is not None:
+        return kept
+    with history_slots:
+        answer_wait.seconds = HISTORY_TIMEOUT_SECONDS
+        try:
+            answer = paced_ebird_get(f"data/obs/{region}/historic/{day.year}/{day.month}/{day.day}")
+        finally:
+            answer_wait.seconds = None
+    if not isinstance(answer, list):
+        raise RuntimeError(f"eBird's answer for {name} is not a list of reports")
+    codes = sorted({report["speciesCode"] for report in answer
+                    if isinstance(report, dict) and isinstance(report.get("speciesCode"), str)})
+    with history_lock:
+        history_days[name] = codes
+        history_unsaved = True
+    return codes
+
+
+def species_of_taxa():
+    """Return eBird's taxa by code, each as the species it counts as (see SPECIES_FORMS)."""
+    def work():
+        taxonomy = read_taxonomy()
+        categories = {row[0]: row[3] for row in taxonomy}
+        species_of = {}
+        for code, name, scientific, category, report_as in taxonomy:
+            if category == "species":
+                species_of[code] = code
+            elif category in SPECIES_FORMS and categories.get(report_as) == "species":
+                species_of[code] = report_as
+        return species_of
+    return remembered("species of taxa", OBSERVATIONS_KEPT_SECONDS, work)
+
+
+def taxa_or_none(region, day):
+    """Return taxa_reported_on, or None for a day that eBird does not answer: now, or with a
+    504 within the last HISTORY_RETRY_SECONDS, when it is not asked for again."""
+    name = f"{region}/{day.isoformat()}"
+    with history_lock:
+        gave_up_at = history_unanswered.get(name)
+    if gave_up_at is not None and time.monotonic() - gave_up_at < HISTORY_RETRY_SECONDS:
+        return None
+    try:
+        return taxa_reported_on(region, day)
+    except RuntimeError as problem:
+        if "answered 504" in str(problem):
+            with history_lock:
+                history_unanswered[name] = time.monotonic()
+        print(f"no answer from eBird for {name}: left out", flush=True)
+        return None
+
+
+def species_on_days(region, days):
+    """Return on how many of some past days each species was reported in a state, and on how
+    many days that was told: those read, at least half of them. The days not read before are
+    asked for at the shared pace, a few at once.
+    """
+    with ThreadPoolExecutor(max_workers=HISTORY_AT_ONCE) as pool:
+        lists = [codes for codes in pool.map(lambda day: taxa_or_none(region, day), days)
+                 if codes is not None]
+    if 2 * len(lists) < len(days):
+        raise RuntimeError(f"eBird answered for {len(lists)} of {len(days)} past days only")
+    species_of = species_of_taxa()
+    counts = {}
+    for codes in lists:
+        for species in {species_of[code] for code in codes if code in species_of}:
+            counts[species] = counts.get(species, 0) + 1
+    return {"counts": counts, "days": len(lists)}
+
+
+def history_on_disk():
+    """Return the past days in cache/history.json that are young enough to keep."""
+    oldest_year = datetime.date.today().year - HISTORY_KEPT_YEARS
+    try:
+        saved = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+        return {name: codes for name, codes in saved.items()
+                if isinstance(codes, list) and int(name.split("/")[1][:4]) >= oldest_year}
+    except (OSError, ValueError, TypeError, AttributeError, IndexError):
+        return {}
+
+
+def read_history():
+    """Take up the past days read by an earlier run."""
+    saved = history_on_disk()
+    with history_lock:
+        history_days.update(saved)
+
+
+def save_history():
+    """If a past day was read since the last time, write the past days to cache/history.json,
+    together with those that another copy of this program may have written there. Days older
+    than HISTORY_KEPT_YEARS are dropped. The file replaces the old one in one step.
+    """
+    global history_unsaved
+    with history_lock:
+        if not history_unsaved:
+            return
+        for name, codes in history_on_disk().items():
+            history_days.setdefault(name, codes)
+        oldest_year = datetime.date.today().year - HISTORY_KEPT_YEARS
+        for name in [name for name in history_days if int(name.split("/")[1][:4]) < oldest_year]:
+            del history_days[name]
+        history_unsaved = False
+        CACHE.mkdir(exist_ok=True)
+        new_file = HISTORY_FILE.with_suffix(f".{os.getpid()}.new")
+        new_text = json.dumps(history_days, separators=(",", ":"), sort_keys=True)
+        new_file.write_text(new_text, encoding="utf-8")
+        os.replace(new_file, HISTORY_FILE)
+
+
 def checked_region(region):
-    """Return a region code if it is one of the six New England states or Colorado."""
+    """Return a region code if it is one of the states the map covers."""
     if region not in REGIONS:
         raise BadRequest("the region must be one of " + ", ".join(REGIONS))
     return region
@@ -546,15 +742,45 @@ def checked_days(text):
     return int(text)
 
 
+def checked_past_date(text):
+    """Return a date such as 2019-12-18 whose Sundays (see sampled_days) are all past, no more
+    than HISTORY_OLDEST_YEARS back."""
+    try:
+        if not DAY_PATTERN.fullmatch(text or ""):
+            raise ValueError
+        around = datetime.date.fromisoformat(text)
+    except ValueError:
+        raise BadRequest("the date must be a day such as 2019-12-18") from None
+    today = datetime.date.today()
+    latest = today - datetime.timedelta(days=HISTORY_WINDOW_DAYS + 1)
+    if not (today.year - HISTORY_OLDEST_YEARS <= around.year and around <= latest):
+        raise BadRequest(f"the date must be from {HISTORY_OLDEST_YEARS} years back to "
+                         f"{HISTORY_WINDOW_DAYS + 1} days back")
+    return around
+
+
+def checked_past_year(text):
+    """Return a year before this one, no more than HISTORY_OLDEST_YEARS back."""
+    this_year = datetime.date.today().year
+    if not (text or "").isdigit() or not this_year - HISTORY_OLDEST_YEARS <= int(text) < this_year:
+        raise BadRequest(f"the year must be one of the {HISTORY_OLDEST_YEARS} before this one")
+    return int(text)
+
+
 def answer_for(route, query):
     """Return the JSON-ready answer for one API route."""
     if route == "/api/taxonomy":
         return read_taxonomy()
-    if route not in ("/api/birdfinder", "/api/notable", "/api/recent", "/api/species"):
+    if route not in ("/api/birdfinder", "/api/notable", "/api/recent", "/api/species",
+                     "/api/history", "/api/history-year"):
         raise BadRequest("no such route")
     region = checked_region(query.get("region", ""))
     if route == "/api/birdfinder":
         return read_birdfinder(region)
+    if route == "/api/history":
+        return species_on_days(region, sampled_days(checked_past_date(query.get("date", ""))))
+    if route == "/api/history-year":
+        return species_on_days(region, monthly_days(checked_past_year(query.get("year", ""))))
     days = checked_days(query.get("back", ""))
     if route == "/api/notable":
         reports = ask_ebird(OBSERVATIONS_KEPT_SECONDS, f"data/obs/{region}/recent/notable",
@@ -885,14 +1111,15 @@ def read_forecast(address):
 
 
 def read_tide_stations():
-    """Return NOAA's tide prediction stations in and near New England as [id, name, latitude,
-    longitude], from cache/ when the list was read in the last 30 days."""
+    """Return NOAA's tide prediction stations within TIDE_BOX as [id, name, latitude,
+    longitude], from cache/ when the list was read for that box in the last 30 days."""
     with tide_stations_lock:
         try:
             saved = json.loads(TIDE_STATIONS_FILE.read_text(encoding="utf-8"))
-            if time.time() - saved["read"] < TIDE_STATIONS_KEPT_SECONDS:
+            fresh = time.time() - saved["read"] < TIDE_STATIONS_KEPT_SECONDS
+            if fresh and saved.get("box") == list(TIDE_BOX):
                 return saved["stations"]
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError):
             pass
         listing = TIDES + "/mdapi/prod/webapi/stations.json?type=tidepredictions"
         page = public_pages.get_text(listing)
@@ -901,7 +1128,7 @@ def read_tide_stations():
                     for row in json.loads(page)["stations"]
                     if south <= row["lat"] <= north and west <= row["lng"] <= east]
         CACHE.mkdir(exist_ok=True)
-        saved = {"read": round(time.time()), "stations": stations}
+        saved = {"read": round(time.time()), "box": list(TIDE_BOX), "stations": stations}
         TIDE_STATIONS_FILE.write_text(json.dumps(saved), encoding="utf-8")
         return stations
 
@@ -1158,6 +1385,7 @@ def main():
     read_drives()
     read_reports()
     read_earlier_checklists()
+    read_history()
     threading.Thread(target=keep_saving_reports, daemon=True).start()
     print(f"Needs map: open http://localhost:{port} (Ctrl-C stops it)", flush=True)
     for name in sorted(host_names):
@@ -1167,6 +1395,7 @@ def main():
     except KeyboardInterrupt:
         save_reports()
         save_earlier_checklists()
+        save_history()
         print("stopped")
 
 

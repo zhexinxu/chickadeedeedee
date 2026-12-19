@@ -11,8 +11,8 @@
 <aside id="panel">
   <header>
     <h1>Needs Map</h1>
-    <p class="lede">Recent reports, in New England and Colorado, of birds you still need,
-      species you add, and flagged rarities.</p>
+    <p class="lede">Recent reports, in New England, New York to Maryland, and Colorado, of birds
+      you still need, species you add, and flagged rarities.</p>
   </header>
 
   <section class="controls">
@@ -53,7 +53,7 @@
         <span class="hint">typed in below</span></label>
       <label class="check"><input type="checkbox" id="showRarity">
         <span class="glyph" data-kind="rarity"></span>Rare non-lifers
-        <span class="hint">flagged, already on your list</span></label>
+        <span class="hint">true rarities on your list</span></label>
       <label class="check"><input type="checkbox" id="hideUnconfirmed">
         Hide rarities not yet confirmed by a reviewer</label>
       <label class="check"><input type="checkbox" id="hidePersonal">
@@ -73,6 +73,15 @@
       <span class="glyph" data-kind="lifer" data-strength="0.62"></span>
       <span class="glyph" data-kind="lifer"></span>
       <span>Fainter: less evidence at or within 2 km that the bird can be found again.</span>
+    </div>
+    <div class="legend-row">
+      <span class="glyph" data-kind="lifer" data-size="22" data-mega="true"></span>
+      <span>Ringed, and tagged MEGA: eBird has flagged it, and in its state it was reported on
+        none of 36 Sundays a month apart in the last 3 years, and within two weeks of this date
+        in at most 1 of the last 10 years. Tagged rare: around this date in at most 4 of the 10,
+        and no regular bird there at another time of year either. A regular bird (reported on
+        4 or more of the Sundays, in 2 or 3 of the years: a Great Egret in December) is neither,
+        and is left off the rare non-lifers.</span>
     </div>
     <p class="note">The evidence is counted in points over the last 7 days, whichever days
       are shown. Checklists: 2 or 3 give 1 point, 4 or more give 2. Days reported: 2 give
@@ -132,6 +141,7 @@
 </aside>
 <div id="stage">
   <main id="map" aria-label="Map of reports"></main>
+  <div id="mapNote" role="status" aria-live="polite" hidden></div>
   <aside id="planner" aria-label="Route planner">
     <details id="plannerBox" open>
       <summary>Plan a route</summary>

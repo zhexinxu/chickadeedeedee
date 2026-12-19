@@ -41,6 +41,12 @@ const PLAN_DEFAULTS = {
 // How much one bird adds to a stop: its weight (its kind's, or see NOT_TARGET_FACTOR), times
 // how well reported, how fresh and whether it has been seen in the chosen half of the day.
 const KIND_WEIGHT = { lifer: 1, added: 0.7, rarity: 0.3 }
+// A lifer or an added species that is a true rarity in its state (pastOf in app.js) weighs
+// more, target or not: a mega TIER_WEIGHT.mega times, a rare bird TIER_WEIGHT.rare times. A
+// bird regular there at some time of year weighs as usual, out of season or not. So a mega,
+// even faintly reported, comes before a stop with three well reported plain lifers, and a well
+// reported rare bird counts as much as those three.
+const TIER_WEIGHT = { mega: 10, rare: 3, plain: 1 }
 const RELIABILITY = { solid: 1, medium: 0.75, faint: 0.5 }
 const FRESHNESS_LOST_A_DAY = 0.1
 const LEAST_FRESHNESS = 0.4
@@ -424,12 +430,14 @@ function birdStrength(entry) {
 }
 
 // A bird's weight: its kind's, or with targets chosen 1 for a target and next to nothing for
-// any other bird (see NOT_TARGET_FACTOR).
-function birdWeight(code, kind, targets) {
+// any other bird (see NOT_TARGET_FACTOR), times its tier's (see TIER_WEIGHT).
+function birdWeight(entry, targets) {
+  const wanted = entry.kind === "lifer" || entry.kind === "added"
+  const tier = wanted && entry.past ? TIER_WEIGHT[entry.past.tier] : 1
   if (!targets.size) {
-    return KIND_WEIGHT[kind]
+    return KIND_WEIGHT[entry.kind] * tier
   }
-  return targets.has(code) ? 1 : KIND_WEIGHT[kind] * NOT_TARGET_FACTOR
+  return (targets.has(entry.bird.code) ? 1 : KIND_WEIGHT[entry.kind] * NOT_TARGET_FACTOR) * tier
 }
 
 // ---------------------------------------------------------------- stops and routes
@@ -457,10 +465,12 @@ function spotsWithin(origin, longestKm, half) {
     }
     const birds = spots.get(row.locId).birds
     if (!birds.has(item.bird.code)) {
-      birds.set(item.bird.code, { bird: item.bird, kind: item.kind, latest: row, rows: [] })
+      const entry = { bird: item.bird, kind: item.kind, latest: row, rows: [], past: null }
+      birds.set(item.bird.code, entry)
     }
     const entry = birds.get(item.bird.code)
     entry.rows.push(row)
+    entry.past = rarer(entry.past, pastOf(row))
     if (row.time > entry.latest.time) {
       entry.latest = row
     }
@@ -472,7 +482,7 @@ function spotsWithin(origin, longestKm, half) {
       entry.halfDay = halfDayMatch(entry.rows, half)
       entry.target = targets.has(entry.bird.code)
       entry.strength = birdStrength(entry)
-      entry.plainValue = birdWeight(entry.bird.code, entry.kind, targets) * entry.strength
+      entry.plainValue = birdWeight(entry, targets) * entry.strength
       entry.notNear = 0
       entry.value = entry.plainValue
       spot.value += entry.value
@@ -1089,6 +1099,7 @@ function earlierBirds(dayIndex) {
 function countsText(routes, earlier) {
   const counts = { lifer: 0, added: 0, rarity: 0 }
   let targets = 0
+  let megas = 0
   let notNear = 0
   const seen = new Set(earlier ? earlier.keys() : [])
   for (const route of routes) {
@@ -1098,12 +1109,16 @@ function countsText(routes, earlier) {
           seen.add(code)
           counts[entry.kind] += 1
           targets += entry.target ? 1 : 0
+          megas += isMega(entry) ? 1 : 0
           notNear += entry.notNear === 1 ? 1 : 0
         }
       }
     }
   }
   const parts = []
+  if (megas) {
+    parts.push(megas === 1 ? "1 mega" : `${megas} megas`)
+  }
   if (targets) {
     parts.push(targets === 1 ? "1 target" : `${targets} targets`)
   }
@@ -1298,6 +1313,10 @@ function birdLine(entry, earlierDay) {
   glyph.innerHTML = pinSvg(entry.kind, { size: 14 })
   const words = element("span")
   words.append(element("strong", "", entry.bird.name))
+  const rarity = rarityTag(entry)
+  if (rarity) {
+    words.append(rarity)
+  }
   if (entry.target) {
     words.append(element("span", "tag", "target"))
   }
@@ -1339,9 +1358,12 @@ function targetCandidates() {
       continue
     }
     if (!birds.has(item.bird.code)) {
-      birds.set(item.bird.code, { bird: item.bird, kind: item.kind, places: new Set() })
+      const entry = { bird: item.bird, kind: item.kind, places: new Set(), past: null }
+      birds.set(item.bird.code, entry)
     }
-    birds.get(item.bird.code).places.add(row.locId)
+    const entry = birds.get(item.bird.code)
+    entry.places.add(row.locId)
+    entry.past = rarer(entry.past, pastOf(row))
   }
   return birds
 }
@@ -1367,7 +1389,7 @@ function drawTargets() {
   showTargetsSummary(candidates)
   const away = settings.targets.filter((code) => !candidates.has(code))
   const parts = Array.from(candidates.values(), (entry) => {
-    return `${entry.bird.code}:${entry.places.size}`
+    return `${entry.bird.code}:${entry.places.size}:${tierRank(entry)}`
   })
   const signature = `${parts.sort().join(",")}|${away.join(",")}|${Boolean(settings.start)}`
   if (signature === targetsSignature) {
@@ -1382,7 +1404,9 @@ function drawTargets() {
     if (!entries.length) {
       continue
     }
-    entries.sort((first, second) => first.bird.name.localeCompare(second.bird.name))
+    entries.sort((first, second) => {
+      return tierRank(first) - tierRank(second) || first.bird.name.localeCompare(second.bird.name)
+    })
     const heading = element("div", "group")
     const glyph = element("span", "glyph")
     glyph.innerHTML = pinSvg(kind, { size: 12 })
@@ -1390,7 +1414,7 @@ function drawTargets() {
     list.append(heading)
     for (const entry of entries) {
       const hotspots = entry.places.size === 1 ? "1 hotspot" : `${entry.places.size} hotspots`
-      list.append(targetLine(entry.bird.code, entry.bird.name, hotspots))
+      list.append(targetLine(entry.bird.code, entry.bird.name, hotspots, rarityTag(entry)))
     }
   }
   if (away.length) {
@@ -1407,14 +1431,19 @@ function drawTargets() {
   list.scrollTop = scrolled
 }
 
-function targetLine(code, name, hint) {
+// A target's line: its tick, its name with its tag (rarityTag in app.js), if any, and a hint.
+function targetLine(code, name, hint, tag) {
   const line = element("label", "target")
   const box = element("input")
   box.type = "checkbox"
   box.value = code
   box.checked = settings.targets.includes(code)
   box.addEventListener("change", () => tickTarget(code, box.checked))
-  line.append(box, element("span", "name", name), element("span", "hint", hint))
+  const words = element("span", "name", name)
+  if (tag) {
+    words.append(tag)
+  }
+  line.append(box, words, element("span", "hint", hint))
   return line
 }
 
@@ -1544,7 +1573,7 @@ function stopPicking() {
 // tells it only on a page opened as https or on this computer. The position stays in this
 // browser, as a start typed in does, and the routing service gets it rounded to about a
 // kilometre, as any start.
-function startHere() {
+function startFromLocation() {
   const button = byId("hereStart")
   const status = byId("routeStatus")
   if (!navigator.geolocation || !window.isSecureContext) {
@@ -1609,7 +1638,7 @@ function wirePlanner() {
       }
     }
   })
-  byId("hereStart").addEventListener("click", startHere)
+  byId("hereStart").addEventListener("click", startFromLocation)
   for (const name of ["driveMinutes", "fieldHours"]) {
     const select = byId(name)
     select.value = String(settings[name])
