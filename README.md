@@ -106,7 +106,9 @@ If you keep your life list as a file in this folder, name it `life_list` with an
   has seen for eight days, so for those birds the days are complete only as far back as it
   has been run.
 - Rarities not yet confirmed by a reviewer, and personal locations, can be hidden.
-- A marker's box can read the rain, wind and tide there.
+- A marker's box links each bird to its species page on eBird, a hotspot to its page and each
+  report to its checklist; the links do not send eBird the map's address. The box can also
+  read the rain, wind and tide there.
 - **Megas and true rarities**. In each state chosen where eBird has flagged a species, the
   page checks how often each flagged bird was reported in that state in past years: on the
   Sundays within two weeks of today's date in each of the last 10 years, and on one Sunday a

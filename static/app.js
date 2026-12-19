@@ -1379,11 +1379,7 @@ function popupFor(placeRow, entries) {
   const box = element("div", "popup")
   const heading = element("h2")
   if (placeRow.locId && !placeRow.personal) {
-    const link = element("a", "", placeRow.locName)
-    link.href = `https://ebird.org/hotspot/${encodeURIComponent(placeRow.locId)}`
-    link.target = "_blank"
-    link.rel = "noopener"
-    heading.append(link)
+    heading.append(ebirdLink(placeRow.locName, "hotspot", placeRow.locId))
   } else {
     heading.textContent = placeRow.locName
   }
@@ -1394,14 +1390,12 @@ function popupFor(placeRow, entries) {
     const glyph = element("span", "glyph")
     glyph.innerHTML = pinSvg(entry.kind)
     const count = entry.latest.count ? ` × ${entry.latest.count}` : ""
+    const bird = element("strong")
+    bird.append(ebirdLink(entry.bird.name, "species", entry.bird.code))
     const name = element("span")
-    name.append(element("strong", "", entry.bird.name), count, ...tagsFor(entry))
+    name.append(bird, count, ...tagsFor(entry))
     const when = element("span", "when", `${whenText(entry.latest)} · `)
-    const checklist = element("a", "", "checklist")
-    checklist.href = `https://ebird.org/checklist/${encodeURIComponent(entry.latest.subId)}`
-    checklist.target = "_blank"
-    checklist.rel = "noopener"
-    when.append(checklist)
+    when.append(ebirdLink("checklist", "checklist", entry.latest.subId))
     if (entry.checklists > 1) {
       when.append(` · ${evidenceText(entry)} within ${NEARBY_KM} km`)
     }
@@ -1416,6 +1410,17 @@ function popupFor(placeRow, entries) {
     listener(box, placeRow)
   }
   return box
+}
+
+// A link to eBird's page of a species (by the code of the taxon reported, so a hybrid or a
+// subspecies group has its own), a hotspot or a checklist, opened in a new tab. eBird is not
+// told the map's own address, with this computer's name on the tailnet.
+function ebirdLink(text, kind, id) {
+  const link = element("a", "", text)
+  link.href = `https://ebird.org/${kind}/${encodeURIComponent(id)}`
+  link.target = "_blank"
+  link.rel = "noopener noreferrer"
+  return link
 }
 
 function tagsFor(entry) {
